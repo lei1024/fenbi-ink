@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "粉笔精读 Lite（Mac 版）",
+  "name": "Fenbi Ink · 粉笔墨迹",
   "version": "1.50.0",
-  "description": "原题内分析、错题/收藏/笔记页解析、沉浸划线模式（整页呼吸感、屏蔽选中误触、随题滚动的划线/箭头/圈框标记）和本地笔记。Mac Chrome 直连本机 magpie。",
+  "description": "粉笔 AI 精读、错题/收藏/笔记解析、整卷 AI 复盘与按住 Alt/空格的沉浸划线标记。Mac Chrome 直连本机 magpie，免装本机助手。",
   "permissions": [
     "storage"
   ],
@@ -10,7 +10,7 @@
     "service_worker": "worker.js"
   },
   "action": {
-    "default_title": "粉笔精读 Lite · 我的笔记",
+    "default_title": "Fenbi Ink · 我的笔记",
     "default_icon": {
       "16": "icons/book-16.png",
       "19": "icons/book-19.png",
