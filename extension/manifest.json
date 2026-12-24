@@ -88,5 +88,9 @@
         "https://spa.fenbi.com/*"
       ]
     }
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ]
 }

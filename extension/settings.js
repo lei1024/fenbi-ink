@@ -200,6 +200,18 @@ async function setupModels(){
   await latestProfiles();
   profiles.active=selected;await studyProfiles.save(profiles);tabs();message('已切换，后续分析将使用此接口。');
  });
+ async function ensureHostPermission(rawUrl){
+  let u;try{u=new URL(rawUrl)}catch{return}
+  if(u.protocol!=='http:'&&u.protocol!=='https:')return;
+  const pattern=u.origin+'/*';
+  try{
+   if(await chrome.permissions.contains({origins:[pattern]}))return;
+   const ok=await chrome.permissions.request({origins:[pattern]});
+   if(!ok)throw Error('需要授权访问 '+u.origin+' 才能发送请求。');
+  }catch(e){
+   throw Error('需要授权访问 '+u.origin+' 才能发送请求：'+(e.message||e));
+  }
+ }
  function modelFields(){
   const {extra}=request();
   const fields={format:format.value,url:url.value.trim(),model:model.value.trim(),parameters:extra};
@@ -218,6 +230,7 @@ async function setupModels(){
   const tick=()=>{result.textContent='正在测试 · '+elapsed()};tick();const timer=setInterval(tick,200);
   try{
    const fields=modelFields(),id=selected||crypto.randomUUID().replaceAll('-','');
+   await ensureHostPermission(fields.url);
    const r=await send('test',id,{...fields,web:web.checked});
    if(r.tested!==true)throw Error('插件版本不一致，请重新加载插件。');
    const search=web.checked?(r.searched?' · 已联网检索':' · 未检测到联网检索'):'';
@@ -230,6 +243,7 @@ async function setupModels(){
   const label=name.value.trim(),id=selected||crypto.randomUUID().replaceAll('-','');
   if(!label||profiles.list.some(p=>p.name===label&&p.id!==id))throw Error('请填写不重复的接口名称。');
   const fields=modelFields();result.textContent='';
+  await ensureHostPermission(fields.url);
   const r=await send('save',id,fields);if(!r.hasKey)throw Error('接口未保存密钥。');
   await latestProfiles();
   lock(true);selected=id;openedName=label;dirty=false;
