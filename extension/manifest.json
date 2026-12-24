@@ -30,6 +30,19 @@
   "content_scripts": [
     {
       "matches": [
+        "https://spa.fenbi.com/ti/view/error/*",
+        "https://spa.fenbi.com/ti/view/collect/*",
+        "https://spa.fenbi.com/ti/view/note/*"
+      ],
+      "all_frames": false,
+      "world": "MAIN",
+      "js": [
+        "error-bridge.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
         "https://spa.fenbi.com/ti/*"
       ],
       "all_frames": true,

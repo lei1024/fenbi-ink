@@ -4,7 +4,7 @@ function solutionSender(url){
  if(!url)return false;
  let u;try{u=new URL(url)}catch{return false}
  const {origin,pathname}=u;
- return origin==='https://spa.fenbi.com'&&(pathname.startsWith('/ti/exam/solution/')||/^\/ti\/view\/questions\/(?:solution|key\/[\w~-]+)\/?$/.test(pathname));
+ return origin==='https://spa.fenbi.com'&&(pathname.startsWith('/ti/exam/solution/')||/^\/ti\/view\/(?:questions\/(?:solution|key\/[\w~-]+)|(error|collect|note)\/[\w~-]+)\/?$/.test(pathname));
 }
 // The sender URL can still name the first paper after a same-document
 // navigation, even in the top frame. Check the live route in that document.
@@ -35,6 +35,14 @@ function cacheAddress(raw,path){
   const ids=u.searchParams.get('questionIds')||'';
   if(path!==u.pathname+'?'+ids||!/^[\w~-]+(?:,[\w~-]+)*$/.test(ids))return;
   params.set('questionIds',ids);
+ }else if(/^\/ti\/view\/(?:error|collect|note)\/[\w~-]+$/.test(route)){
+  // path is solutionKey(): pathname plus optional ?routecs=...&examcatid=...&startDate=...&endDate=...&isAsc=...
+  const vparams=new URLSearchParams(),cur=new URLSearchParams(u.search);
+  for(const k of ['routecs','examcatid','startDate','endDate','isAsc'])if(cur.has(k))vparams.set(k,cur.get(k));
+  const canonical=u.pathname+(vparams.size?'?'+vparams:'');
+  if(path!==canonical)return;
+  for(const [k,v] of vparams)if(!/^[\w-]{1,32}$/.test(v))return;
+  return u.origin+u.pathname+(vparams.size?'?'+vparams:'');
  }else if(path!==u.pathname||!/^\/ti\/exam\/solution\/[\w~-]+(?:\/[\w~-]+)*$/.test(route))return;
  const category=u.searchParams.get('examcatid'),subject=u.searchParams.get('routecs');
  if(subject&&/^[\w-]{1,60}$/.test(subject))params.set('routecs',subject);

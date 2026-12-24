@@ -4,7 +4,7 @@
 const localCache = (() => {
  const ID32 = /^[a-f0-9]{32}$/;
  const ANSWER_KEY = /^[1-9][0-9]{0,5}-[a-f0-9]{32}$/;
- const URL_RE = /^https:\/\/spa\.fenbi\.com\/ti\/(?:exam\/solution\/[a-zA-Z0-9_~-]+(?:\/[a-zA-Z0-9_~-]+)*|view\/questions\/solution\?questionIds=[a-zA-Z0-9_~,%\-]+)(?:[?&]routecs=[a-zA-Z0-9_-]+)?(?:[?&]examcatid=[0-9]+)?$/;
+ const URL_RE = /^https:\/\/spa\.fenbi\.com\/ti\/(?:exam\/solution\/[a-zA-Z0-9_~-]+(?:\/[a-zA-Z0-9_~-]+)*|view\/questions\/solution\?questionIds=[a-zA-Z0-9_~,%\-]+|view\/(?:error|collect|note)\/[a-zA-Z0-9_~-]+)(?:\?(?:routecs|examcatid|startDate|endDate|isAsc)=[a-zA-Z0-9_-]+(?:&(?:routecs|examcatid|startDate|endDate|isAsc)=[a-zA-Z0-9_-]+)*)?$/;
  const get = (m, k) => (m && m[k] !== undefined && m[k] !== null ? String(m[k]) : '');
  const fail = error => ({ error });
  const encoder = new TextEncoder();

@@ -14,7 +14,7 @@ const studyReading=(()=>{
 // Allow only a direct child of either official HTTPS parent.
 const studyFrameAllowed=window===window.top||
  (window.parent===window.top&&['https://pc.fenbi.com','https://www.fenbi.com'].includes(location.ancestorOrigins?.[0]));
-const studyQuestionPath=path=>/^\/ti\/view\/questions\/(?:solution|key\/[\w~-]+)\/?$/.test(path);
+const studyQuestionPath=path=>/^\/ti\/view\/(?:questions\/(?:solution|key\/[\w~-]+)|(error|collect|note)\/[\w~-]+)\/?$/.test(path);
 if(location.protocol==='https:'&&studyFrameAllowed){
  let hide=studyReading.hideTimer(),reading,active=false;
  function sync(){

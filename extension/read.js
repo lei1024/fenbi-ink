@@ -2,7 +2,13 @@
 if(!studyFrameAllowed)return;
 // Standalone question links reuse one path for different sets of questions.
 const standalone=(page=location)=>studyQuestionPath(page.pathname);
-const isSolutionPage=()=>location.pathname.startsWith('/ti/exam/solution/')||standalone();
+const isErrorLikePath=path=>/^\/ti\/view\/(?:error|collect|note)\/[\w~-]+\/?$/.test(path);
+const isErrorLikeView=()=>isErrorLikePath(location.pathname);
+const isSolutionPage=()=>location.pathname.startsWith('/ti/exam/solution/')||standalone()||isErrorLikeView();
+if(isErrorLikeView()){
+ window.addEventListener('fenbi-study-error-hydrated',()=>{schedule()});
+ setTimeout(()=>schedule(),400);
+}
 // After a same-document navigation Chrome may still report the exercise URL
 // to the worker. Reply only from the isolated script on a live solution page.
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
@@ -11,6 +17,11 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
 // Search uses an opaque key and a single questionId. Share the regular
 // question cache by ID without saving the opaque URL as a navigation link.
 function solutionKey(page=location){
+ if(isErrorLikePath(page.pathname)){
+  const q=new URLSearchParams(page.search),params=new URLSearchParams();
+  for(const k of ['routecs','examcatid','startDate','endDate','isAsc'])if(q.has(k))params.set(k,q.get(k));
+  return page.pathname.replace(/\/$/,'')+(params.size?'?'+params:'');
+ }
  if(!standalone(page))return page.pathname;
  const params=new URLSearchParams(page.search);
  if(page.pathname.startsWith('/ti/view/questions/key/')){
@@ -1069,6 +1080,7 @@ function needsRefresh(error,automatic=false){
 }
 let jumpToCache=location.hash==='#study-cache'?solutionKey():null;
 function paperTitle(){
+ if(isErrorLikeView())return (document.title||'我的错题').replace(/\s*[-_|]\s*粉笔.*$/,'').trim().slice(0,160)||'我的错题';
  const selectors=['.exam-title','.paper-title','.report-title','.paper-name','.exam-name','.solution-title',
   '.solution-header .title','app-solution-header .title','.report-header .title','app-report-overall .title',
   '.header-title','header h1','header .title','.solution-main h1','h1'];
@@ -2712,6 +2724,11 @@ function scan(){
  if(!active){markTimes();if(report)clear();return}
  if(report&&report.path!==path)clear();
  const rows=stats().filter(r=>r.c.querySelector(stemSel));if(!rows.length){
+  if(isErrorLikeView()){
+   if(!report){setTimeout(()=>schedule(),600);return}
+   if(!report.emptySince){report.emptySince=performance.now();setTimeout(schedule,500);return}
+   if(performance.now()-report.emptySince<15000)return;
+  }
   if(report&&!report.emptySince){report.emptySince=performance.now();setTimeout(schedule,800);return}
   if(report&&performance.now()-report.emptySince<800)return;
   markTimes();clear();return;
