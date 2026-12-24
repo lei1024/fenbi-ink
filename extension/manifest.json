@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "粉笔精读 Lite（Mac 版）",
-  "version": "1.47.42",
-  "description": "原题内分析和追问、分组题号、按题型批量分析、整卷 AI 复盘、搜题与课前预习解析和本地笔记。Mac Chrome 直连本机 magpie，无需安装原生助手。",
+  "version": "1.50.0",
+  "description": "原题内分析、错题/收藏/笔记页解析、沉浸划线模式（整页呼吸感、屏蔽选中误触、随题滚动的划线/箭头/圈框标记）和本地笔记。Mac Chrome 直连本机 magpie。",
   "permissions": [
     "storage"
   ],
@@ -73,6 +73,17 @@
       "css": [
         "inline.css"
       ]
+    },
+    {
+      "matches": [
+        "https://spa.fenbi.com/ti/*"
+      ],
+      "all_frames": true,
+      "world": "MAIN",
+      "js": [
+        "ink-mode.js"
+      ],
+      "run_at": "document_start"
     }
   ],
   "host_permissions": [
