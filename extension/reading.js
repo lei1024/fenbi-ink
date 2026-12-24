@@ -1,7 +1,7 @@
 const studyReading=(()=>{
  const hideTimerDefault=false;
  const hideTimer=value=>typeof value==='boolean'?value:hideTimerDefault;
- const fonts={'跟随粉笔':'','宋体':"'Times New Roman',SimSun,'宋体',serif",'微软雅黑':"'Microsoft YaHei',sans-serif",'仿宋':"'Times New Roman',FangSong,'仿宋',serif",'楷体':"'Times New Roman',KaiTi,'楷体',serif",'黑体':"SimHei,'黑体',sans-serif",'系统默认':'system-ui,sans-serif'};
+ const fonts={'跟随粉笔':'','宋体':"'Times New Roman','Songti SC',SimSun,'宋体',serif",'微软雅黑':"'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif",'仿宋':"'Times New Roman','STFangsong',FangSong,'仿宋',serif",'楷体':"'Times New Roman','Kaiti SC',KaiTi,'楷体',serif",'黑体':"'Heiti SC',SimHei,'黑体',sans-serif",'系统默认':'system-ui,-apple-system,sans-serif'};
  function normalize(value){
   const font=Object.hasOwn(fonts,value?.font)?value.font:'跟随粉笔',size=value?.size;
   return {font,size:Number.isInteger(size)&&size>=14&&size<=28?size:18};

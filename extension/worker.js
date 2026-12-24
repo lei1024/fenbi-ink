@@ -1,6 +1,9 @@
+importScripts('local-db.js', 'local-notes.js', 'local-cache.js', 'local-model.js', 'local-backend.js');
+
 function solutionSender(url){
  if(!url)return false;
- const {origin,pathname}=new URL(url);
+ let u;try{u=new URL(url)}catch{return false}
+ const {origin,pathname}=u;
  return origin==='https://spa.fenbi.com'&&(pathname.startsWith('/ti/exam/solution/')||/^\/ti\/view\/questions\/(?:solution|key\/[\w~-]+)\/?$/.test(pathname));
 }
 // The sender URL can still name the first paper after a same-document
@@ -56,17 +59,7 @@ async function cacheMessage(m,url){
   if(['cacheWrite','cacheWriteReview','cacheRemoveAnswer'].includes(action))request.ifVersion=m.ifVersion;
   if(action==='cacheWrite'||action==='cacheWriteReview')Object.assign(request,{title:m.title,record:m.record});
  }
- const result=await chrome.runtime.sendNativeMessage('com.fenbi.study.lite',request);
- // Older helpers answer unknown actions with the model settings screen.
- if(!result||'profile' in result||'hasKey' in result)return {error:'请先运行 Setup.cmd 更新缓存助手。'};
- if(result?.ok&&action==='cacheRename'){
-  await chrome.storage.local.set({cacheRenamed:crypto.randomUUID()});
- }else if(result?.ok&&action==='cacheRemoveAnswer'){
-  await chrome.storage.local.set({cacheRemoved:{id:result.id,number:request.number,rev:crypto.randomUUID()}});
- }else if(result?.ok&&(action==='cacheDelete'||action==='cacheClear')){
-  await chrome.storage.local.set({cacheRemoved:{id:request.id||'',rev:crypto.randomUUID()}});
- }
- return result;
+ return localBackend.handleCache(request);
 }
 let pendingCache=Promise.resolve();
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
@@ -80,9 +73,21 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
  pendingCache=pendingCache.then(async()=>{
   const url=await source;
   return url?cacheMessage(m,url):{error:notSolution};
- }).then(reply,()=>reply({error:'缓存助手未连接，请运行 Setup.cmd 后重试。'})).catch(()=>{});
+ }).then(reply,()=>reply({error:'本地缓存读写失败，请重试。'})).catch(()=>{});
  return true;
 });
+
+// Keep the MV3 service worker alive while long model requests are in flight.
+let activeRequests=0,keepAliveTimer=null;
+function trackRequest(promise){
+ activeRequests++;
+ if(!keepAliveTimer)keepAliveTimer=setInterval(()=>{chrome.runtime.getPlatformInfo(()=>void chrome.runtime.lastError)},20000);
+ return promise.finally(()=>{
+  activeRequests--;
+  if(activeRequests<=0&&keepAliveTimer){clearInterval(keepAliveTimer);keepAliveTimer=null;activeRequests=0}
+ });
+}
+
 async function openLibrary(){
  const url=chrome.runtime.getURL('notes.html');
  const pages=await chrome.runtime.getContexts({contextTypes:['TAB'],documentUrls:[url]});
@@ -100,7 +105,12 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
  if(s.id!==chrome.runtime.id)return;
  if(m?.action==='batchModel'){
   if(!/^(default|[a-f0-9]{32})$/.test(m.profile))return;
-  currentSolution(s).then(url=>url?modelRequest(m,true,reply):reply({error:notSolution}));
+  currentSolution(s).then(url=>url?modelRequest({action:'status',profile:m.profile},true,reply):reply({error:notSolution}));
+  return true;
+ }
+ if(m?.action==='listModels'){
+  if(!settingsSender(s.url))return;
+  trackRequest(localBackend.handleModel({action:'models',url:m.url,key:m.key})).then(reply,()=>reply({error:'获取模型列表失败。'}));
   return true;
  }
  if(!settingsSender(s.url)||!['status','save','erase','test'].includes(m?.action))return;
@@ -108,25 +118,24 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
 });
 function modelRequest(m,modelOnly,reply){
  const message=modelOnly?{action:'status',profile:m.profile}:m;
- const port=chrome.runtime.connectNative('com.fenbi.study.lite');let done=false;
- port.onMessage.addListener(r=>{
-  done=true;
-  reply(modelOnly?{model:r.error?null:r.model||'',ready:!!(!r.error&&r.profile===message.profile&&r.model&&r.hasKey)}:r);
-  port.disconnect();
- });
- port.onDisconnect.addListener(()=>{const err=chrome.runtime.lastError;if(!done)reply({error:'本机助手未连接。请运行 Setup.cmd，再重试。'})});
- // Older helpers must not interpret a named profile as the default one.
- const named=message.profile&&message.profile!=='default';
- port.postMessage(named?{...message,action:'profile/'+message.action}:message);return true;
+ // Only forward known fields (never arbitrary extra keys from callers).
+ const payload={action:message.action,profile:message.profile};
+ for(const k of ['url','model','format','key','parameters','web'])if(k in message)payload[k]=message[k];
+ trackRequest(localBackend.handleModel(payload)).then(
+  r=>reply(modelOnly?{model:r.error?null:r.model||'',ready:!!(!r.error&&r.profile===payload.profile&&r.model&&r.hasKey)}:r),
+  e=>reply({error:e?.message||'本地模型模块出错，请重试。'})
+ );
+ return true;
 }
 chrome.runtime.onConnect.addListener(client=>{
  if(client.name!=='study-batch'||client.sender?.id!==chrome.runtime.id)return;
  const controller=new AbortController(),{signal}=controller;
- let native,received=false;
- client.onDisconnect.addListener(()=>{controller.abort();native?.disconnect()});
+ let received=false;
+ client.onDisconnect.addListener(()=>{controller.abort()});
  function reply(data){if(!signal.aborted)client.postMessage(data)}
  client.onMessage.addListener(async m=>{
-  if(received||!['analyze','review'].includes(m?.action))return;
+  if(received)return;
+  if(!['analyze','review'].includes(m?.action))return;
   received=true;
   try{
    if(!await currentSolution(client.sender))return reply({error:notSolution});
@@ -134,17 +143,12 @@ chrome.runtime.onConnect.addListener(client=>{
    const review=m.action==='review';
    const pictures=!review&&m.images?await prepareImages(m.images,signal,client.sender.documentId,m.question?.animation===true):[];
    if(signal.aborted)return;
-   native=chrome.runtime.connectNative('com.fenbi.study.lite');
-   native.onMessage.addListener(result=>{
-    // An older host replies to unknown actions with the profile status.
-    reply(review&&!result?.lesson&&!result?.error?{error:'请运行新版 Setup.cmd 更新复盘助手。'}:result);
-    native.disconnect();
-   });
-   native.onDisconnect.addListener(()=>{void chrome.runtime.lastError;reply({error:'本机助手未连接。请运行 Setup.cmd，再重试。'})});
-   const action=(m.profile&&m.profile!=='default'?'profile/':'')+m.action;
-   native.postMessage(review?{action,profile:m.profile,review:m.review}:
-    {action,profile:m.profile,web:m.web===true,question:m.question,pictures});
-  }catch(e){reply({error:e.message})}
+   const action=m.profile&&m.profile!=='default'?'profile/'+m.action:m.action;
+   const task=review?{action,profile:m.profile,review:m.review}:
+    {action,profile:m.profile,web:m.web===true,question:m.question,pictures};
+   const result=await trackRequest(localBackend.handleStudyTask(task,signal));
+   reply(result||{error:'模型请求未返回结果。'});
+  }catch(e){reply({error:e?.message||'本机分析失败，请重试。'})}
  });
 });
 
@@ -198,7 +202,7 @@ const toolPages=new Map([
  ['openBlocks','tools/blocks.html'],['openShape','tools/blocks.html?shape=1'],
  ['openCube','tools/cube.html'],['addNote','notes.html?add=1']
 ]);
-// Once Edge has replaced an old popup with its new-tab page, its original
+// Once Chrome has replaced an old popup with its new-tab page, its original
 // URL is no longer visible. Keep only paired IDs of the popups we created.
 const popupKey=id=>'liteToolPopup:'+id;
 const toolURLs=new Set([...toolPages.values()].map(path=>chrome.runtime.getURL(path)));
@@ -213,7 +217,7 @@ chrome.tabs.onUpdated.addListener((id,change,tab)=>{
  chrome.storage.local.get(key).then(data=>{if(data[key]===id)chrome.storage.local.remove(key)});
 });
 async function retirePopup(id,old){
- // A close requested while the old tool is unloading can be ignored by Edge.
+ // A close requested while the old tool is unloading can be ignored by Chrome.
  for(const delay of [0,100,200,400,800,1500]){
   if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
   const win=await chrome.windows.get(id,{populate:true});
@@ -224,6 +228,7 @@ async function retirePopup(id,old){
  }
 }
 chrome.runtime.onInstalled.addListener(async ({reason})=>{
+ localBackend.ready();
  if(reason!=='update')return;
  const windows=await chrome.windows.getAll({populate:true,windowTypes:['popup']});
  const saved=await chrome.storage.local.get(windows.map(w=>popupKey(w.id)));
@@ -248,7 +253,6 @@ async function notePosition(area,w,h,tabId){
   x=anchor.x+anchor.dx*zoom-w-10;y=anchor.y+anchor.dy*zoom;
  }
  if(Number.isInteger(saved?.left)&&Number.isInteger(saved?.top)){
-  // Edge validates saved coordinates, including a second monitor.
   if(saved.left+w<=left||saved.left>=left+width||saved.top+h<=top||saved.top>=top+height)return saved;
   x=saved.left;y=saved.top;
  }
@@ -273,7 +277,6 @@ async function openTool(url,area,tabId){
  try{created=await chrome.windows.create({...options,...position})}
  catch(error){
   if(!quick)throw error;
-  // Mixed monitor scales can put the suggested bounds outside Edge's work area.
   created=await chrome.windows.create(options);
  }
  await rememberPopup(created);
@@ -283,7 +286,7 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
  if(s.id!==chrome.runtime.id)return;
  const quick=s.url===chrome.runtime.getURL('notes.html?add=1');
  if((quick||s.url===chrome.runtime.getURL('notes.html'))&&(quick?['notesList','notesWrite']:['notesList','notesBatch','notesWrite','notesDelete']).includes(m?.action)){
-  chrome.runtime.sendNativeMessage('com.fenbi.study.lite',m).then(reply,()=>reply({error:'笔记助手未连接，请运行 Setup.cmd。'}));return true;
+  localBackend.handleNotes(m).then(reply,()=>reply({error:'本地笔记读写失败，请重试。'}));return true;
  }
  if(m?.action!=='studyPing'&&!settingsSections.has(m?.action)&&!toolPages.has(m?.action))return;
  currentSolution(s).then(url=>url?openSolutionTool(m,s,reply):reply({error:notSolution}));

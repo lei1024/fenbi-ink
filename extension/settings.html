@@ -36,7 +36,14 @@ main>details>summary small{font-size:12px;overflow-wrap:anywhere}
 #cacheStorage summary{padding:5px 0;width:fit-content;font-size:13px;color:#47626d;font-weight:500}
 #cacheStorage summary:after{height:6px;width:6px;margin-left:3px}
 @media(max-width:400px){main{padding-inline:9px}.content{padding-inline:13px}main>details>summary{padding-inline:13px}#cache dl{grid-template-columns:1fr;gap:3px}#cache dd+dt{margin-top:6px}}
-</style><main><h1>粉笔精读 Lite · 设置</h1><output id="portableStatus" role="status" class="bad"></output>
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
+.magpieBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:#eef8f5;border:1px solid #c4e5dd;border-radius:10px;padding:10px 12px;margin-bottom:10px}
+.magpieBar button{font-size:12px;margin:0;padding:5px 10px}
+.magpieBar small{margin:0;flex-basis:100%;color:#3d6861}
+#modelPickerRow{display:none;margin-top:6px}
+#modelPickerRow select{width:100%;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;padding:6px 8px;border:1px solid #cedce1;border-radius:8px;background:#f8fbfc;color:#234350}
+.modelPickBtn{font-size:12px;padding:4px 10px;margin-top:6px}
+</style><main><h1>粉笔精读 Lite（Mac 版） · 设置</h1><output id="portableStatus" role="status" class="bad"></output>
 <details name="setting" id="cache"><summary>分析缓存<small id="cacheValue"></small></summary>
 <div class="content">
 <label class="webPref"><input id="cacheEnabled" type="checkbox" disabled>自动保存和恢复整卷复盘、单题分析、追问与演示</label>
@@ -45,7 +52,7 @@ main>details>summary small{font-size:12px;overflow-wrap:anywhere}
 <div class="cacheFoot">
 <details id="cacheStorage"><summary>目录与占用</summary>
 <dl><dt>插件目录</dt><dd id="pluginFolder">—</dd><dt>插件大小</dt><dd id="pluginBytes">—</dd><dt>缓存目录</dt><dd id="cacheFolder">—</dd><dt>缓存占用</dt><dd id="cacheBytes">—</dd></dl>
-<small>缓存用当前 Windows 账户加密。分享插件时请排除 cache 文件夹。</small></details>
+<small>缓存保存在当前 Chrome 用户的本地 IndexedDB 中，不会上传。</small></details>
 <button id="clearCache" disabled>清空全部</button></div>
 <output id="cacheStatus" role="status"></output></div></details>
 <details name="setting" id="pageDisplay"><summary>页面显示<small>计时、答题卡与解析</small></summary>
@@ -73,15 +80,22 @@ main>details>summary small{font-size:12px;overflow-wrap:anywhere}
 <output id="pageStatus" role="status"></output>
 </form></details>
 <details name="setting"><summary>模型设置<small id="activeName">接口与密钥</small></summary>
-<div id="models"><p>分析会发送题目、相关材料、配图和粉笔参考答案及文字解析。追问附带分析和近期对话。请使用可信接口，调用可能产生费用。</p>
+<div id="models"><p>分析会发送题目、相关材料、配图和粉笔参考答案及文字解析。追问附带分析和近期对话。默认已连接本机 magpie（http://127.0.0.1:3425/v1），也可切换任意 OpenAI 兼容接口。</p>
+<div class="magpieBar">
+<button type="button" id="useMagpie">使用本机 magpie 预设</button>
+<small>自动填入 http://127.0.0.1:3425/v1、Chat Completions 格式和本机 token（本地 magpie 不校验 token 时可随便填）。请确保 magpie 已在本机启动。</small>
+</div>
 <div id="profiles"></div><button type="button" id="addProfile">＋ 新增接口</button><output id="modelStatus" role="status"></output>
 <form id="modelForm" hidden autocomplete="off">
 <label for="profileName">接口名称</label><input id="profileName" required maxlength="40" placeholder="例如 日常精读">
-<label for="endpoint">API 地址</label><input id="endpoint" aria-describedby="httpWarning" type="url" required spellcheck="false" placeholder="https://example.com/v1">
-<small id="httpWarning" role="status" hidden>HTTP 不加密传输，API Key、题目和对话可能被截获或篡改。建议使用 HTTPS。</small>
+<label for="endpoint">API 地址</label><input id="endpoint" aria-describedby="httpWarning" type="url" required spellcheck="false" placeholder="http://127.0.0.1:3425/v1">
+<small id="httpWarning" role="status" hidden>HTTP 不加密传输。仅当目标是本机 127.0.0.1 / localhost（如本机 magpie）时不会出网；远程 HTTP 请改用 HTTPS。</small>
 <small>可填完整请求地址、以 /v1 结尾的基础地址或 DeepSeek 官方根地址。</small>
 <div class="grid"><label>接口格式<select id="format"><option value="auto">自动识别</option><option value="chat">Chat Completions</option><option value="responses">Responses</option></select></label>
-<label>模型 ID<input id="model" required maxlength="150" spellcheck="false" placeholder="填写模型名称"></label></div>
+<label>模型 ID<input id="model" list="modelOptions" required maxlength="150" spellcheck="false" placeholder="例如 auto/deepseek-flash"><datalist id="modelOptions"></datalist>
+<button type="button" id="loadModels" class="modelPickBtn">获取模型列表</button>
+<div id="modelPickerRow"><select id="modelSelect" aria-label="选择模型"></select></div>
+</label></div>
 <label for="secret">API Key<span id="keyState"></span></label><input type="password" id="secret" autocomplete="new-password" disabled>
 <label for="params">自定义参数 · JSON</label><textarea id="params" rows="4" maxlength="16000" spellcheck="false" placeholder='{"temperature": 0.3}'></textarea>
 <small id="paramHint"></small>

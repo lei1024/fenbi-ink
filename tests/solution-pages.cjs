@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { startMockServer } = require('./mock-server.cjs');
 
 const spa = 'https://spa.fenbi.com';
 const exercise = spa + '/ti/exam/exercise/demo';
@@ -40,85 +41,56 @@ const pages = new Map([
   [perfect,layout + question(1,'correct',45) + question(2,'correct',75,90) + question(3,'correct',44)]
 ]);
 
-function mockNative(){
-  const cache = new Map();
-  const reviews = new Map();
-  self.reviews = [];
-  self.lookups = [];
-  self.calls = 0;
-  self.cacheMessages = [];
-  chrome.runtime.sendNativeMessage = async (_,m) => {
-    self.cacheMessages.push({action:m.action,url:m.url});
-    const answers = cache.get(m.url) || new Map();
-    if(m.action==='cacheIndex'){
-      self.lookups.push(m.url);
-      const entries = Object.fromEntries(Array.from(answers,([number,item])=>[number,item.digest]));
-      return {entries,review:reviews.get(m.url)};
-    }
-    if(m.action==='cacheWriteReview'){
-      if((reviews.get(m.url)?.version||'')!==m.ifVersion)throw Error('复盘版本冲突');
-      const version = String(self.reviews.length);
-      reviews.set(m.url,{record:m.record,version});
-      return {ok:true,version};
-    }
-    if(m.action==='cacheRead')return {record:answers.get(m.number).record,version:'1'};
-    if(m.action==='cacheWrite'){
-      answers.set(m.number,m);
-      cache.set(m.url,answers);
-      return {ok:true,version:'1'};
-    }
-    throw Error('Unexpected message: '+m.action);
-  };
-  chrome.runtime.connectNative = () => {
-    let respond;
-    return {
-      onMessage:{addListener(fn){respond=fn}},onDisconnect:{addListener(){}},disconnect(){},
-      postMessage(m){
-        if(m.action==='status')return queueMicrotask(()=>respond({profile:m.profile,model:'mock',hasKey:true}));
-        if(m.action==='review'){
-          self.reviews.push(m.review);
-          const lesson = {idea:'先复习时间换算。复盘第'+self.reviews.length+'次',plan:[
-            {topic:'时间单位',reason:'小时与分钟的换算有误。',practice:'把两小时换成分钟。',numbers:[1]},
-            {topic:'无效引用',reason:'题号越界。',practice:'不应展示。',numbers:[99]}
-          ]};
-          return queueMicrotask(()=>respond({model:'mock',lesson}));
-        }
-        if(m.action!=='analyze')throw Error('Unexpected port: '+m.action);
-        self.calls++;
-        if(self.comparisonCase){
-          self.sentAnswer = m.question.fenbiReference?.answer;
-          const {independentAnswer,comparison} = self.comparisonCase;
-          const choices = {};
-          for(const [key] of m.question.options){
-            choices[key] = {verdict:key===independentAnswer?'正确':'错误',why:'用于检查答案核对。'};
-          }
-          const lesson = {idea:'模拟解析。',independentAnswer,comparison,choices};
-          return queueMicrotask(()=>respond({model:'mock',lesson}));
-        }
-        const lesson = {
-          idea:'比较时间单位的换算。分析第'+self.calls+'次',ideaFocus:'时间单位的换算',independentAnswer:'A',
-          choices:{
-            A:{verdict:'应选（错误）',why:'一小时等于六十分钟。',whyFocus:'六十分钟',errorQuotes:['十分钟']},
-            B:{verdict:'不选（正确）',why:'一分钟为六十秒。',errorQuotes:['六十秒']},
-            C:{verdict:'不选（正确）',why:'表述正确。',whyFocus:'未出现的短语'},
-            D:{verdict:'不选（正确）',why:'表述正确。'}
-          }
-        };
-        queueMicrotask(()=>respond({model:'mock',lesson,usage:{input:890,output:344,total:1234}}));
-      }
-    };
-  };
-}
-
-function prepareCopy(dir){
+let activeMock;
+function prepareCopy(dir, mockOrigin){
   fs.cpSync(path.join(__dirname,'..','extension'),dir,{recursive:true});
   const file = name => path.join(dir,name);
   const manifest = JSON.parse(fs.readFileSync(file('manifest.json'),'utf8'));
   delete manifest.key;
-  manifest.permissions = ['storage'];
-  delete manifest.host_permissions;
+  // Keep nativeMessaging out (Mac build has none) and keep storage permission.
+  manifest.permissions = manifest.permissions.filter(p=>p!=='nativeMessaging');
+  // Keep host_permissions (loopback mock + image hosts); route page documents via Playwright.
   fs.writeFileSync(file('manifest.json'),JSON.stringify(manifest));
-  fs.writeFileSync(file('worker.js'),'('+mockNative.toString()+')();\n'+fs.readFileSync(file('worker.js'),'utf8'));
+
+  const tap = `// Test tap injected after worker.js loads localBackend.
+(() => {
+  self.reviews = []; self.lookups = []; self.calls = 0; self.cacheMessages = []; self.sentAnswer = undefined; self.comparisonCase = null;
+  const origCache = localBackend.handleCache;
+  localBackend.handleCache = async function(m) {
+    self.cacheMessages.push({action:m.action, url:m.url});
+    if(m.action === 'cacheIndex' && m.url) self.lookups.push(m.url);
+    return origCache.call(this, m);
+  };
+  const origTask = localBackend.handleStudyTask;
+  localBackend.handleStudyTask = async function(m, signal) {
+    const headers = {};
+    if(m.action === 'analyze' || (m.action||'').endsWith('/analyze')) {
+      self.calls++;
+      self.sentAnswer = m.question && m.question.fenbiReference ? m.question.fenbiReference.answer : undefined;
+      headers['X-Mock-Seq'] = String(self.calls);
+      if(self.comparisonCase) headers['X-Mock-Comparison'] = encodeURIComponent(JSON.stringify(self.comparisonCase));
+    } else if(m.action === 'review' || (m.action||'').endsWith('/review')) {
+      self.reviews.push(m.review);
+      headers['X-Mock-Seq'] = String(self.reviews.length);
+    }
+    // Forward per-request test metadata to the local mock HTTP server.
+    const origFetch = self.fetch.bind(self);
+    const customFetch = (input, init={}) => {
+      const u = typeof input === 'string' ? input : input.url;
+      if(u.startsWith(${JSON.stringify(mockOrigin)})) {
+        init = {...init, headers: {...(init.headers||{}), ...headers}};
+      }
+      return origFetch(input, init);
+    };
+    self.fetch = customFetch;
+    try { return await origTask.call(this, m, signal); }
+    finally { self.fetch = origFetch; }
+  };
+})();
+`;
+  const wpath = file('worker.js');
+  fs.writeFileSync(wpath, fs.readFileSync(wpath,'utf8') + '\n' + tap);
+
   // Only the test copy exposes the analysis text and the registered DOM ranges.
   const source = fs.readFileSync(file('read.js'),'utf8').replaceAll("attachShadow({mode:'closed'})","attachShadow({mode:'open'})");
   fs.writeFileSync(file('read.js'),source+`
@@ -156,6 +128,8 @@ async function check(context){
   page.on('pageerror',e=>errors.push(e.message));
   await context.route('**/*',route=>{
     const url = new URL(route.request().url());
+    // Let extension model fetches (e.g. http://127.0.0.1 mock) and chrome-extension assets reach the network.
+    if(url.origin!=='https://spa.fenbi.com'&&url.origin!=='https://www.fenbi.com')return route.continue();
     if(route.request().resourceType()!=='document')return route.abort();
     const content = url.origin===spa ? (pages.get(url.href)??card)
       : '<iframe width="900" height="640" src="'+exercise+'"></iframe>';
@@ -416,20 +390,40 @@ async function checkReview(page,worker){
   assert.equal((await requests()).length,1);
 }
 
+async function seedWorkerProfile(context, mockUrl){
+  const w = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+  const base = w.url().replace(/worker\.js$/, '');
+  const settings = await context.newPage();
+  await settings.goto(base + 'settings.html');
+  const result = await settings.evaluate(async (mockUrl) => {
+    const id = 'a0000000000000000000000000000001';
+    const r = await chrome.runtime.sendMessage({action:'save', profile:id, url:mockUrl, model:'mock-model', format:'chat', key:'mock-key', parameters:{}});
+    await chrome.storage.local.set({
+      studyProfiles: { list: [{id:'default', name:'默认接口'}, {id, name:'Mock 接口'}], active: id }
+    });
+    return r;
+  }, mockUrl);
+  await settings.close();
+  if(!result || result.error)throw Error('Failed to seed mock profile: '+JSON.stringify(result));
+}
+
 async function main(){
+  const mock = await startMockServer();
+  activeMock = mock;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'fenbi-pages-'));
   let context;
   try{
-    prepareCopy(tmp);
+    prepareCopy(tmp, mock.origin);
     context = await chromium.launchPersistentContext('',{
       channel:'chromium',headless:true,
       args:['--disable-extensions-except='+tmp,'--load-extension='+tmp]
     });
+    await seedWorkerProfile(context, mock.url);
     await check(context);
     console.log('PASS 课前预习、搜题、选非题标注、收起还原、详情默认收起和同页联动、整卷复盘、缓存复用、难度筛选和错题批量分析');
   }finally{
     try{await context?.close()}
-    finally{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3})}
+    finally{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3});await mock.close()}
   }
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

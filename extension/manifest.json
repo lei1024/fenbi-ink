@@ -1,11 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "粉笔精读 Lite",
+  "name": "粉笔精读 Lite（Mac 版）",
   "version": "1.47.42",
-  "description": "原题内分析和追问、分组题号、按题型批量分析、复盘和本地笔记。",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkBYkFSV0ciqSKKBNveLI17mBtR8WktOipWVIsDAupPGYuLuQqanPqTr/Ym97BtGieGy2Upjz11mT57p8iiL2S0DqRT9XU9SK/pmu9DbqB1FmyYoxtKu/HRQ539MSA/rDHRB5OH7G2hmBeB4mOTkkEXqUyhTHQ8EywwtlvtCZDgfoYyGaiyp6NTCY34IHwmggWxWRc6+KITbd9gKPQgLzM63UlPABf27gTQBs9QqXlguiVwdMNklFVojiXate0DO+4bZoLSBb+lryHmMs5VjRZvhriTCiW1qjLDYhxaaEwHOfGHCiq1bCzafpM8w+imNrZMkX9Po10LRk4vgN21qnJwIDAQAB",
+  "description": "原题内分析和追问、分组题号、按题型批量分析、整卷 AI 复盘、搜题与课前预习解析和本地笔记。Mac Chrome 直连本机 magpie，无需安装原生助手。",
   "permissions": [
-    "nativeMessaging",
     "storage"
   ],
   "background": {
@@ -25,12 +23,22 @@
     }
   },
   "options_page": "settings.html",
+  "options_ui": {
+    "page": "settings.html",
+    "open_in_tab": true
+  },
   "content_scripts": [
     {
-      "matches": ["https://spa.fenbi.com/ti/*"],
+      "matches": [
+        "https://spa.fenbi.com/ti/*"
+      ],
       "all_frames": true,
-      "js": ["reading.js"],
-      "css": ["reading.css"],
+      "js": [
+        "reading.js"
+      ],
+      "css": [
+        "reading.css"
+      ],
       "run_at": "document_start"
     },
     {
@@ -56,7 +64,10 @@
   ],
   "host_permissions": [
     "https://fb.fbstatic.cn/*",
-    "https://fb.fenbike.cn/*"
+    "https://fb.fenbike.cn/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://api.deepseek.com/*"
   ],
   "icons": {
     "16": "icons/book-16.png",

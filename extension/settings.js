@@ -43,7 +43,7 @@ async function setupCache(){
    const data=await studyCache.send('cacheInfo');total=data.total;
    $('#cacheCount').textContent='试卷与练习 · '+total+' 套';
    $('#pluginFolder').textContent=data.folder;$('#cacheFolder').textContent=data.cache;
-   $('#pluginBytes').textContent=studyCache.size(data.installed)+'（扩展和本机助手）';
+   $('#pluginBytes').textContent='已内置于插件（无需本机助手）';
    $('#cacheBytes').textContent=studyCache.size(data.bytes);
    summary();message(clearAll?'已清空，当前页面的分析保留到刷新。':'');
   }catch(e){message(e.message,true)}
@@ -106,7 +106,7 @@ async function setupModels(){
  }
  const form=$('#modelForm'),out=$('#modelStatus'),list=$('#profiles'),name=$('#profileName'),secret=$('#secret');
  const web=$('#webSearch'),url=$('#endpoint'),format=$('#format'),model=$('#model'),params=$('#params');
- let profiles,selected,openedName,busy=false,locked=true,ready=false,dirty=false;
+ let profiles,selected,openedName,busy=false,locked=false,hasSavedKey=false,ready=false,dirty=false;
  const conflict='此接口已在其他页面更名或删除，请复制需要保留的修改后刷新。';
  const outdated=()=>selected&&profiles.list.find(p=>p.id===selected)?.name!==openedName;
  async function latestProfiles(){
@@ -116,9 +116,9 @@ async function setupModels(){
  function message(text,bad=false){out.className=bad?'bad':'';out.textContent=text}
  const test=$('#testProfile'),result=$('#testStatus');
  function lock(value){
-  locked=value;secret.value='';secret.required=!locked;secret.disabled=busy||locked;
-  secret.placeholder=locked?'已加密保存，清除配置后可重新填写':'请填写密钥';
-  $('#keyState').textContent=locked?'已锁定':'';
+  locked=false;hasSavedKey=value;secret.value='';secret.required=!value;secret.disabled=busy;
+  secret.placeholder=value?'已保存在本机，留空则沿用，输入新值可更换':'请填写密钥（本地 magpie 可填 magpie-local）';
+  $('#keyState').textContent=value?'已保存':'';
  }
  function parameters(){
   let data;try{data=JSON.parse(params.value.trim()||'{}')}catch{throw Error('JSON 格式有误，请检查双引号、逗号和括号。')}
@@ -143,9 +143,10 @@ async function setupModels(){
   return {extra,preview:`POST ${u.href}\nContent-Type: application/json\nAuthorization: Bearer ••••••••\n\n${JSON.stringify(data,null,2)}`};
  }
  function preview(){
-  $('#httpWarning').hidden=!/^http:/i.test(url.value.trim());
+  const isLocalHttp=/^http:\/\/(127\.0\.0\.1|localhost)([:\/]|$)/i.test(url.value.trim());
+  $('#httpWarning').hidden=!/^http:/i.test(url.value.trim())||isLocalHttp;
   const hint=$('#paramHint');hint.className='';
-  try{$('#requestPreview').textContent=request().preview;hint.textContent='可留空。配置在本机加密保存。请勿填入密钥。'}
+  try{$('#requestPreview').textContent=request().preview;hint.textContent='可留空。配置保存在当前 Chrome 扩展本地。请勿填入密钥。'}
   catch(e){$('#requestPreview').textContent='请先修正配置。';hint.className='bad';hint.textContent=e.message}
  }
  function tabs(){
@@ -164,7 +165,7 @@ async function setupModels(){
    };
    row.append(tab);list.append(row);if(chosen)row.append(form);
   }
-  $('#activate').hidden=!selected||selected===profiles.active||!locked||dirty||outdated();
+  $('#activate').hidden=!selected||selected===profiles.active||dirty||outdated();
   $('#erase').hidden=!selected||outdated();$('#removeProfile').hidden=!selected||selected==='default'||outdated();
  }
  async function run(task){
@@ -173,17 +174,17 @@ async function setupModels(){
   try{await task()}catch(e){message(e.message,true)}finally{
    busy=false;$('#addProfile').disabled=!profiles;
    for(const field of form.elements)field.disabled=!ready;
-   secret.disabled=locked||!ready;$('#erase').disabled=$('#removeProfile').disabled=false;
+   secret.disabled=!ready;$('#erase').disabled=$('#removeProfile').disabled=false;
   }
  }
  async function send(action,profile,fields={}){
   const r=await chrome.runtime.sendMessage({action,profile,...fields});
-  if(!r||r.error)throw studyTokens.error(r?.error||'本机助手未响应',r?.usage);
-  if(r.profile!==profile)throw Error('请先运行新版 Setup.cmd 更新本机助手。');
+  if(!r||r.error)throw studyTokens.error(r?.error||'后台未响应，请重试',r?.usage);
+  if(r.profile!==profile)throw Error('插件版本不一致，请重新加载插件。');
   return r;
  }
  async function show(id){
-  selected=id;ready=false;dirty=false;$('#httpWarning').hidden=true;result.textContent='';form.reset();form.hidden=false;lock(true);form.querySelector('details').open=false;
+  selected=id;ready=false;dirty=false;$('#httpWarning').hidden=true;result.textContent='';form.reset();form.hidden=false;lock(false);$('#modelPickerRow').style.display='none';form.querySelector('details').open=false;
   openedName=name.value=profiles.list.find(p=>p.id===id)?.name||'';url.value=id==='default'?url.defaultValue:'';
   tabs();message('');$('#requestPreview').textContent='';$('#paramHint').textContent='';
   const r=id?await send('status',id):{};
@@ -203,7 +204,12 @@ async function setupModels(){
   const {extra}=request();
   const fields={format:format.value,url:url.value.trim(),model:model.value.trim(),parameters:extra};
   if(!fields.model)throw Error('请填写模型 ID。');
-  if(!locked){fields.key=secret.value.trim();if(!fields.key)throw Error('请填写 API Key。')}
+  const typed=secret.value.trim();
+  if(typed)fields.key=typed;
+  else if(!hasSavedKey){
+   if(/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(fields.url)){fields.key='magpie-local'}
+   else throw Error('请填写 API Key。');
+  }
   return fields;
  }
  test.onclick=()=>run(async()=>{
@@ -213,7 +219,7 @@ async function setupModels(){
   try{
    const fields=modelFields(),id=selected||crypto.randomUUID().replaceAll('-','');
    const r=await send('test',id,{...fields,web:web.checked});
-   if(r.tested!==true)throw Error('请运行新版 Setup.cmd 更新本机助手。');
+   if(r.tested!==true)throw Error('插件版本不一致，请重新加载插件。');
    const search=web.checked?(r.searched?' · 已联网检索':' · 未检测到联网检索'):'';
    result.className='';studyTokens.show(result,`请求成功 · ${r.protocol} · ${elapsed()}${search}`,r.usage);
   }catch(e){result.className='bad';result.textContent=`测试失败 · ${elapsed()} · ${e.message}`}
@@ -230,6 +236,26 @@ async function setupModels(){
   const entry=profiles.list.find(p=>p.id===id);if(entry)entry.name=label;else profiles.list.push({id,name:label});
   profiles.active=id;await studyProfiles.save(profiles);await studyWeb.set(id,web.checked);tabs();preview();message('已保存并设为当前接口。');
  })};
+ // magpie preset + model list fetch (Mac Chrome local build).
+ $('#useMagpie').onclick=()=>{
+  if(!selected||!profiles.list.some(p=>p.id===selected)){selected='default'}
+  url.value='http://127.0.0.1:3425/v1';format.value='chat';model.value=model.value.trim()||'auto/deepseek-flash';
+  if(!name.value.trim())name.value='本机 magpie';
+  if(!hasSavedKey)secret.value='magpie-local';else secret.value='magpie-local';
+  dirty=true;$('#activate').hidden=true;preview();message('已填入本机 magpie 配置，点击「保存并使用」生效。');
+ };
+ $('#loadModels').onclick=()=>run(async()=>{
+  const r=await chrome.runtime.sendMessage({action:'listModels',url:url.value.trim(),key:secret.value.trim()});
+  if(!r||r.error)throw Error(r?.error||'获取模型列表失败');
+  const options=$('#modelOptions');options.replaceChildren();
+  for(const item of r.models){options.append(new Option(item.label,item.id))}
+  const select=$('#modelSelect');select.replaceChildren();
+  select.append(new Option('选择模型填入上方输入框…',''));
+  for(const item of r.models){select.append(new Option(item.vision?item.label+' [支持图片]':item.label,item.id))}
+  select.onchange=()=>{if(select.value){model.value=select.value;model.dispatchEvent(new Event('input',{bubbles:true}))}};
+  $('#modelPickerRow').style.display='block';
+  message(`已获取 ${r.models.length} 个模型，可输入筛选或从下方下拉框选择。`);
+ });
  function clear(remove){return run(async()=>{
   await latestProfiles();
   const label=profiles.list.find(p=>p.id===selected).name;

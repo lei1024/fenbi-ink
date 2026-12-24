@@ -45,7 +45,7 @@ const studyCache=(()=>{
   const result=await send('cacheList',{path});
   const items=new Map();
   for(let page=result,offset=0;;){
-   if(!Array.isArray(page.papers))throw Error('请运行 Setup.cmd 更新缓存助手。');
+   if(!Array.isArray(page.papers))throw Error('请刷新页面重试本地缓存。');
    for(const item of page.papers)items.set(item.id,item);
    offset+=page.papers.length;
    if(!page.papers.length||offset>=page.total)break;
@@ -215,7 +215,7 @@ const studyCache=(()=>{
     data=result;show();
     if(!background||status.className==='paperStatus error')status.textContent='';
     status.className='paperStatus';
-    if(!data.entries)status.textContent='请运行 Setup.cmd 更新本机助手，才能查看文件和重命名。';
+    if(!data.entries)status.textContent='本地缓存数据不完整，请刷新页面后重试。';
    }catch(e){
     if(!stopped&&request===revision)failed(e);
    }finally{

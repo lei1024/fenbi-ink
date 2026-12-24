@@ -15,7 +15,7 @@ img[data-fs-material-focus]{outline:2px solid #11877b!important;outline-offset:2
 app-solution-overall .overall-item[data-fs-lite-overtime]{background:#fff4e5!important;border-radius:8px}
 app-solution-overall [data-fs-lite-overtime] :is(.answer-time,.answer-time *,.overall-item-title){color:#a54608!important}
 app-solution-overall [data-fs-lite-overtime] .answer-time{white-space:nowrap}
-app-solution-overall [data-fs-lite-overtime] .answer-time::after{content:'超时';display:inline-block;margin-left:5px;padding:0 4px;border-radius:4px;background:#ffdfb3;color:#843704;font:600 11px/17px 'Microsoft YaHei',sans-serif;vertical-align:middle;align-self:center;white-space:nowrap}
+app-solution-overall [data-fs-lite-overtime] .answer-time::after{content:'超时';display:inline-block;margin-left:5px;padding:0 4px;border-radius:4px;background:#ffdfb3;color:#843704;font:600 11px/17px 'PingFang SC','Microsoft YaHei',sans-serif;vertical-align:middle;align-self:center;white-space:nowrap}
 /* Match Fenbi's native collapsed height without detaching the reference text. */
 .ti-container .result-common-container[data-fs-lite-fold]{box-sizing:border-box!important;min-height:60px!important;height:0!important;max-height:60px!important;overflow:hidden!important}
 .ti-container .result-common-container[data-fs-lite-fold]>.toggle-btn{visibility:visible!important;pointer-events:auto!important}
