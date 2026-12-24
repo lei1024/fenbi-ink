@@ -55,9 +55,9 @@ async function cacheMessage(m,url){
   request.url=cacheAddress(url,m.path);
   if(!request.url&&action==='cacheIndex'&&new URL(url).pathname.startsWith('/ti/view/questions/key/'))return {disabled:true};
   if(!request.url)return {error:'当前链接无法定位试卷，未使用缓存。'};
-  if(action!=='cacheIndex')Object.assign(request,{number:String(m.number),digest:m.digest});
-  if(action==='cacheWrite'||action==='cacheRemoveAnswer')request.ifVersion=m.ifVersion;
-  if(action==='cacheWrite')Object.assign(request,{title:m.title,record:m.record});
+  if(action!=='cacheIndex'&&action!=='cacheWriteReview')Object.assign(request,{number:String(m.number),digest:m.digest});
+  if(['cacheWrite','cacheWriteReview','cacheRemoveAnswer'].includes(action))request.ifVersion=m.ifVersion;
+  if(action==='cacheWrite'||action==='cacheWriteReview')Object.assign(request,{title:m.title,record:m.record});
  }
  const result=await chrome.runtime.sendNativeMessage('com.fenbi.study.lite',request);
  // Older helpers answer unknown actions with the model settings screen.
@@ -76,7 +76,7 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
  if(s.id!==chrome.runtime.id)return;
  const settings=settingsSender(s.url);
  const allowed=settings?['cacheInfo','cacheClear']:
-  ['cacheList','cacheIndex','cacheRead','cacheWrite','cacheRemoveAnswer','cacheRename','cacheDelete'];
+  ['cacheList','cacheIndex','cacheRead','cacheWrite','cacheWriteReview','cacheRemoveAnswer','cacheRename','cacheDelete'];
  if(!allowed.includes(m?.action))return;
  const source=settings?s.url:currentSolution(s);
  // A clear operation must wait for pending writes from all open tabs.
@@ -129,18 +129,24 @@ chrome.runtime.onConnect.addListener(client=>{
  client.onDisconnect.addListener(()=>{controller.abort();native?.disconnect()});
  function reply(data){if(!signal.aborted)client.postMessage(data)}
  client.onMessage.addListener(async m=>{
-  if(received||m.action!=='analyze')return;
+  if(received||!['analyze','review'].includes(m?.action))return;
   received=true;
   try{
    if(!await currentSolution(client.sender))return reply({error:notSolution});
    if(signal.aborted)return;
-   const pictures=m.images?await prepareImages(m.images,signal,client.sender.documentId,m.question?.animation===true):[];
+   const review=m.action==='review';
+   const pictures=!review&&m.images?await prepareImages(m.images,signal,client.sender.documentId,m.question?.animation===true):[];
    if(signal.aborted)return;
    native=chrome.runtime.connectNative('com.fenbi.study.lite');
-   native.onMessage.addListener(result=>{reply(result);native.disconnect()});
+   native.onMessage.addListener(result=>{
+    // An older host replies to unknown actions with the profile status.
+    reply(review&&!result?.lesson&&!result?.error?{error:'请运行新版 Setup.cmd 更新复盘助手。'}:result);
+    native.disconnect();
+   });
    native.onDisconnect.addListener(()=>{void chrome.runtime.lastError;reply({error:'本机助手未连接。请运行 Setup.cmd，再重试。'})});
-   const action=m.profile&&m.profile!=='default'?'profile/analyze':'analyze';
-   native.postMessage({action,profile:m.profile,web:m.web===true,question:m.question,pictures});
+   const action=(m.profile&&m.profile!=='default'?'profile/':'')+m.action;
+   native.postMessage(review?{action,profile:m.profile,review:m.review}:
+    {action,profile:m.profile,web:m.web===true,question:m.question,pictures});
   }catch(e){reply({error:e.message})}
  });
 });

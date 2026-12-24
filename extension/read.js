@@ -28,6 +28,13 @@ const design=`
 
 .batchBox{margin:0 0 14px;padding:12px 14px 10px;background:#f6faf9;border:1px solid #d8e7e2;border-radius:12px;container-type:inline-size}
 .batchBox .choices{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.batchBox .wrongStrip{display:flex;align-items:center;justify-content:space-between;gap:6px 10px;flex-wrap:wrap;margin-top:10px;padding:10px 0 0;border-top:1px solid #dfeae6}
+.wrongStrip .wrongHint{color:#526b72;line-height:1.6;font-size:12px;flex:1 1 140px}
+.batchBox .wrongRun{border:1px solid #e9bdb6;border-radius:8px;color:#ae3a30;background:#fff1ed;font-weight:600;padding:5px 12px;white-space:nowrap}
+.batchBox .wrongRun:enabled:hover{background:#ffe4df}
+.batchBox .wrongRun:disabled{border-color:#d9e3e4;background:#eef3f3;color:#657879}
+.kit .reviewToggle[data-cached]{position:relative}
+.kit .reviewToggle[data-cached]:after{content:'';position:absolute;width:6px;height:6px;background:#158576;border:1px solid white;border-radius:50%;right:1px;top:1px}
 .batchBox label{display:inline-flex;align-items:center;gap:7px;cursor:pointer;padding:5px 9px;border-radius:8px;border:1px solid #dae3e0;background:#fff;color:#506660;line-height:20px;max-width:100%;overflow-wrap:anywhere}
 .batchBox label:has(:checked){background:#e6f4ef;color:#115f50;border-color:#a8d5c7}
 .batchBox label:has(:focus-visible){outline:2px solid #187895;outline-offset:2px}.batchBox label:has(:disabled){cursor:default}
@@ -138,6 +145,14 @@ nav[data-small][data-edge]>.compact{height:42px}
 .level{display:grid;grid-template-columns:auto 1fr auto;gap:6px 9px;align-items:center;color:#60716f;--tone:#687782}
 .level[data-level="简单"]{--tone:#147663}.level[data-level="中等"]{--tone:#976214}.level[data-level="较难"]{--tone:#ad4545}
 .level b,.level strong{color:var(--tone)}.level i{display:block;grid-column:1/-1;height:4px;border-radius:4px;background:#edf1f1}.level i i{background:var(--tone)}
+.review .levels{gap:8px 14px;padding:8px 0}
+.review button.level{width:100%;min-width:0;text-align:left;align-items:center;background:white;padding:8px 9px;border:1px solid #e3eceb;border-radius:9px}
+.review button.level:hover,.review button.level[aria-expanded=true]{border-color:var(--tone);background:color-mix(in srgb,var(--tone) 6%,white)}
+.review .level b:after{content:'';display:inline-block;width:5px;height:5px;margin:0 2px 3px 7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.review .level[aria-expanded=true] b:after{transform:rotate(225deg);margin-bottom:0}
+.levelNumbers{padding:6px 3px 13px}.levelCaption{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.levelCaption small{font-size:12px;color:#60716f}.levelCaption b{color:#31534e}
+@container (max-width:610px){.review .levels{gap:5px}.review button.level{padding:6px;gap:5px}}
 .major{border-top:1px solid #e4eceb;padding:13px 3px 14px}.major:last-child{padding-bottom:2px}
 .major header{flex-wrap:wrap;gap:4px 14px;margin-bottom:9px}.major b{font-size:15px}.major strong{font-weight:500;color:#42695f}
 .times{margin-left:auto;color:#61716f;gap:5px 16px;flex-wrap:wrap;font-size:12px}.times span{white-space:nowrap}
@@ -307,7 +322,7 @@ async function updateProfiles(value){
   if(!webPrefs.has(id)){const enabled=await studyWeb.get(id);if(!webPrefs.has(id))webPrefs.set(id,enabled)}
  }));
  if(version!==revision)return;
- profiles=value;profilesLoaded=true;report?.updateBatch?.();report?.syncModels?.();
+ profiles=value;profilesLoaded=true;report?.updateBatch?.();report?.syncModels?.();report?.insights?.repaint();
 }
 function addSources(parent,result){
  if(!result?.web&&!result?.searched)return;
@@ -1227,12 +1242,16 @@ function waitForCacheCheck(session,number){
 function loadPaper(path,generation={}){
  const knownId=paperCache?.path===path?paperCache.id:undefined;
  const session=paperCache={path,entries:{},error:'',generation,id:knownId};
- session.ready=studyCache.send('cacheIndex',{path}).then(({entries,disabled,id})=>{
+ session.ready=studyCache.send('cacheIndex',{path}).then(({entries,disabled,id,review})=>{
   session.disabled=disabled;session.entries=entries||{};session.id=id||knownId;
+  session.review=review;
   session.first=Number(Object.keys(session.entries)[0]);
  }).catch(e=>{
   session.indexFailed=true;session.error=e.message;
   if(paperCache===session)needsRefresh(e,true);
+ }).finally(()=>{
+  session.loaded=true;
+  if(paperCache===session&&report?.path===path)report.insights?.cacheChanged(session);
  });
  return session;
 }
@@ -1249,6 +1268,7 @@ chrome.storage.onChanged.addListener((changes,area)=>{
  }
  if(removed?.number)return;
  const session=loadPaper(report.path,removed?undefined:paperCache.generation);
+ report.insights?.cacheChanged(session);
  for(const state of mounted.values())state.checkCache(session);
  report.updateBatch();
 });
@@ -1305,6 +1325,7 @@ function mount(card,stem,number){
  state.hasOldCache=()=>!saved&&(readFailed||!!unmatched&&conflict);
  state.canAnalyze=()=>!checking&&!busy&&!state.done();
  state.canBatch=()=>state.canAnalyze()&&!unmatched&&!readFailed;
+ state.checkingCache=()=>checking;
  state.batch=(id,web,signal)=>state.canBatch()&&analyze(id,true,web,signal);
  const go=button(action.shadow,'AI 分析',()=>{
   if(saved){if(!state.show)selectMaterial();show(!state.show);return}
@@ -2098,6 +2119,14 @@ chrome.storage.onChanged.addListener((changes,area)=>{
  }
  if(area==='local'&&changes.studySeconds)applyTargets(studyTiming.normalize(changes.studySeconds.newValue));
 });
+function reviewNumber(parent,view,r,late){
+ const b=button(parent,String(r.n),()=>view.jump(r));b.dataset.result=r.result;
+ if(view.selected===r.n)b.setAttribute('aria-current','true');
+ b.toggleAttribute('data-analyzed',!!mounted.get(r.c)?.done());
+ b.classList.toggle('slow',late.has(r));
+ b.setAttribute('aria-label',`第 ${r.n} 题，${r.result}，${r.level}，${duration(r.t)}${late.has(r)?'，超时':''}`);
+ return b;
+}
 function drawReview(details,view,rows,blocks,exam){
  const known=rows.filter(r=>r.result!=='未知');
  const late=new Set(rows.filter(r=>overtime(r,view.categories)));
@@ -2118,13 +2147,34 @@ function drawReview(details,view,rows,blocks,exam){
  const missing=[exam.total>rows.length?`已读取 ${rows.length}/${exam.total} 题`:'',known.length&&rows.length>known.length?`${rows.length-known.length} 题结果未知`:''].filter(Boolean);
  if(missing.length)add(overview,'small',missing.join(' · '));
  const levels=add(overview,'div','','levels');
+ const tray=add(overview,'div','','levelNumbers');tray.id='review-level-questions';
+ const groups=new Map();
+ function showLevel(level){
+  const set=groups.get(level);
+  view.expandedLevel=set?level:null;
+  for(const item of levels.children)item.setAttribute('aria-expanded',String(item.dataset.level===level));
+  view.levelButtons.clear();tray.replaceChildren();tray.hidden=!set;
+  if(!set)return;
+  const caption=add(tray,'div','','levelCaption');
+  add(caption,'b',level+' · '+set.length+' 题');
+  add(caption,'small','答对 '+set.filter(r=>r.result==='正确').length+' · 答错 '+set.filter(r=>r.result==='错误').length+' · 未答 '+set.filter(r=>r.result==='未答').length+'　点击题号回看原题');
+  const numbers=add(tray,'div','','chart');
+  numbers.setAttribute('aria-label',level+'题号');
+  for(const r of set)view.levelButtons.set(r.n,reviewNumber(numbers,view,r,late));
+ }
  for(const level of ['简单','中等','较难','未分档']){
   const set=known.filter(r=>r.level===level);if(!set.length)continue;
   const right=set.filter(r=>r.result==='正确').length,ratio=pct(right,set.length);
-  const item=add(levels,'div','','level');item.dataset.level=level;
+  groups.set(level,set);
+  const item=button(levels,'',()=>showLevel(view.expandedLevel===level?null:level),'level');item.dataset.level=level;
+  item.setAttribute('aria-controls',tray.id);
+  item.setAttribute('aria-label',level+' · '+set.length+' 题，答对 '+right+' 题，正确率 '+ratio+'，查看题号');
+  item.title='点击展开或收起'+level+'题号';
   add(item,'b',level);add(item,'span',`${right}/${set.length}`);add(item,'strong',ratio);
   add(add(item,'i'),'i').style.width=ratio;
  }
+ showLevel(view.expandedLevel);
+ view.insights.mount(details);
  const numbers=add(details,'div','','numbers');
  for(const {name,items,right,seconds,mean} of blocks){
   const area=add(numbers,'section','','major'),head=add(area,'header');
@@ -2138,12 +2188,7 @@ function drawReview(details,view,rows,blocks,exam){
   if(over)add(times,'span',`超时 ${over} 题`,'late');
   const buttons=add(area,'div','','chart');buttons.setAttribute('aria-label',name);
   for(const r of items){
-   const b=button(buttons,String(r.n),()=>view.jump(r));b.dataset.result=r.result;
-   view.reviewButtons.set(r.n,b);
-   if(view.selected===r.n)b.setAttribute('aria-current','true');
-   b.toggleAttribute('data-analyzed',!!mounted.get(r.c)?.done());
-   b.classList.toggle('slow',late.has(r));
-   b.setAttribute('aria-label',`第 ${r.n} 题，${r.result}，${r.level}，${duration(r.t)}${late.has(r)?'，超时':''}`);
+   view.reviewButtons.set(r.n,reviewNumber(buttons,view,r,late));
   }
  }
 }
@@ -2282,13 +2327,34 @@ function batchControls(view,tools,blocks,job){
  view.updateClock=()=>{if(!box.hidden&&job.running)clock.textContent=`耗时 ${elapsedSeconds()} 秒`};
  progress.setAttribute('role','progressbar');progress.setAttribute('aria-label','分析进度');
  const start=button(actions,'开始分析',()=>{if(job.running)job.controller.abort();else run()},'go');
+ const strip=add(box,'div','','wrongStrip');
+ const wrongHint=add(strip,'span','','wrongHint');
+ const wrongRun=button(strip,'一键分析错题',()=>run(true),'wrongRun');
+ wrongRun.title='本卷所有题型中已判错且未分析的题目，按当前模型计费。不会分析未答题。';
  function select(){job.names=new Set(checks.filter(x=>x.input.checked&&!x.input.disabled).map(x=>x.name));job.message='';refresh()}
- function queue(){
-  return {rows:view.rows.filter(r=>job.names.has(view.categories.get(r.c))&&mounted.get(r.c)?.canBatch()).sort((a,b)=>a.n-b.n)};
+ function queue(wrongOnly){
+  return view.rows.filter(r=>(wrongOnly?r.result==='错误':job.names.has(view.categories.get(r.c)))&&mounted.get(r.c)?.canBatch()).sort((a,b)=>a.n-b.n);
+ }
+ function refreshWrong(running){
+  const wrong=view.rows.filter(r=>r.result==='错误');
+  const ready=wrong.filter(r=>mounted.get(r.c)?.canBatch()).length;
+  const waiting=wrong.some(r=>mounted.get(r.c)?.checkingCache());
+  const held=wrong.filter(r=>mounted.get(r.c)?.hasOldCache()).length;
+  const partial=view.exam.total>view.rows.length||view.rows.some(r=>r.result==='未知');
+  const active=running&&job.wrongOnly;
+  wrongRun.disabled=running||waiting||!ready||!profilesLoaded||partial||!!paperCache?.indexFailed;
+  wrongRun.textContent=active?'错题分析中':ready&&!waiting&&!partial?'一键分析错题（'+ready+'）':'一键分析错题';
+  wrongHint.textContent=active?'仅处理本卷错题 · '+job.done+'/'+job.total:
+   partial?'题目或作答结果尚未读取完整':!wrong.length?'本卷没有错题':
+   paperCache?.indexFailed?'请先重试读取缓存':waiting?'正在核对错题缓存…':
+   ready?'全卷 '+wrong.length+' 道错题 · 跳过已分析及待核对的题目':
+   held?'有 '+held+' 道错题缓存待核对，其余已分析或分析中':
+   wrong.every(r=>mounted.get(r.c)?.done())?'本卷 '+wrong.length+' 道错题已全部分析':'错题正在分析，无需重复提交';
  }
  function refresh(){
   showModel();
   const running=!!job.running;
+  refreshWrong(running);
   const countText=`${job.done}/${job.total}`;
   toggle.classList.toggle('running',running);
   caption.textContent=running?`批量分析中 ${countText}`:'批量分析';
@@ -2334,18 +2400,23 @@ function batchControls(view,tools,blocks,job){
    view.buttons.get(r.n)?.toggleAttribute('data-old-cache',!!state?.hasOldCache());
    view.buttons.get(r.n)?.toggleAttribute('data-analyzed',analyzed);
    view.reviewButtons.get(r.n)?.toggleAttribute('data-analyzed',analyzed);
+   view.levelButtons.get(r.n)?.toggleAttribute('data-analyzed',analyzed);
   }
  }
  view.updateBatch=refresh;refresh();
- async function run(){
-  const {rows}=queue();if(job.running||!profilesLoaded||!rows.length||report!==view||needsRefresh())return;
+ async function run(wrongOnly=false){
+  if(wrongOnly){refreshWrong(!!job.running);if(wrongRun.disabled)return}
+  const rows=queue(wrongOnly);if(job.running||!profilesLoaded||!rows.length||report!==view||needsRefresh())return;
+  job.wrongOnly=wrongOnly;
   if(paperCache?.indexFailed&&!confirm('未能读取试卷缓存，可能重复分析已有结果并消耗额度。仍要分析这 '+rows.length+' 题吗？'))return;
   const controller=new AbortController(),{signal}=controller;
   const profile=profiles.active;Object.assign(job,{controller,started:performance.now(),running:true,stop:false,web:webPrefs.get(profile)===true,done:0,total:rows.length,message:'准备题目…'});refresh();
   const current=()=>report===view&&solutionKey()===view.path;
   const timer=setInterval(()=>{if(current())report.updateClock()},100);
   const errors=[];let success=0,cursor=0;
-  const valid=r=>current()&&r.c.isConnected&&report.byNumber.get(r.n)===r.c;
+  const valid=r=>current()&&r.c.isConnected&&report.byNumber.get(r.n)===r.c&&
+   (!wrongOnly||report.rows.some(row=>row.n===r.n&&row.result==='错误'&&
+    row.c.querySelector('app-solution-overall')&&questionResult(row.c,row.c.querySelector('app-solution-overall'))==='错误'));
   async function worker(){
    while(!signal.aborted&&!job.stop&&cursor<rows.length){
     if(needsRefresh(null,true)){job.stop=true;break}
@@ -2380,7 +2451,7 @@ function batchControls(view,tools,blocks,job){
    errors.sort((a,b)=>a.n-b.n);
    job.failureDetails=errors.map(e=>'第 '+e.n+' 题 · '+e.text).join('\n');
    const elapsed=elapsedSeconds();
-   job.message=(signal.aborted||job.stop?'已停止 · ':'')+`成功 ${success} 题 · 耗时 ${elapsed} 秒`+(errors.length?` · 失败 ${errors.length} 题（${errors.map(e=>e.n).join('、')}）${errors[0].text}`:'');
+   job.message=(wrongOnly?'错题 · ':'')+(signal.aborted||job.stop?'已停止 · ':'')+`成功 ${success} 题 · 耗时 ${elapsed} 秒`+(errors.length?` · 失败 ${errors.length} 题（${errors.map(e=>e.n).join('、')}）${errors[0].text}`:'');
    if(current())report.updateBatch();
   }
  }
@@ -2569,6 +2640,7 @@ function responsiveNav(view,nav,compact,toolbox){
 }
 function clear(){
  paperCache=null;
+ report?.insights?.dispose();
  report?.cachePanel?.dispose();
  report?.stopLayout();report?.job.controller?.abort();report?.host.remove();report=undefined;
  syncCards([],new Set());
@@ -2584,10 +2656,10 @@ function canOpenCachedPaper(view,item){
  // Revisiting this very paper should not push a hash-only history entry.
  if(solutionKey(new URL(item.url))===view.path||item.id&&item.id===paperCache?.id){
   const row=view.rows.find(r=>paperCache?.entries[r.n]);
-  if(row)view.jump(row);else view.dismiss();
+  if(row)view.jump(row);else if(item.hasReview)view.openReview();else view.dismiss();
   return false;
  }
- if(view.job.running||[...mounted.values()].some(state=>state.needsLeaveWarning())){
+ if(view.job.running||view.insights.busy()||[...mounted.values()].some(state=>state.needsLeaveWarning())){
   return confirm('当前页有未完成的任务或未保存的内容。离开可能丢失进度。\n仍要在当前页打开试卷吗？按住 Ctrl 点击可另开标签页。');
  }
  return true;
@@ -2616,7 +2688,7 @@ function scan(){
  }
  if(report?.host.isConnected&&rows.length===report.rows.length&&keep.size===rows.length&&rows.every((r,i)=>r.n===report.rows[i].n&&r.result===report.rows[i].result&&categories.get(r.c)===report.categories.get(r.c))){
   markTimes(rows,categories,report.buttons);
-  const changed=rows.some((r,i)=>r.t!==report.rows[i].t||r.rate!==report.rows[i].rate);
+  const changed=exam.total!==report.exam.total||rows.some((r,i)=>r.t!==report.rows[i].t||r.rate!==report.rows[i].rate||r.topic!==report.rows[i].topic);
   report.rows=rows;report.exam=exam;report.blocks=blocks;report.fit();if(changed)report.refreshReview();return;
  }
  // Fenbi progressively inserts questions and replaces stems. Keep the open panel,
@@ -2634,6 +2706,14 @@ function scan(){
  nav.setAttribute('aria-label','题号导航');
  const job={open:false,names:new Set()};
  const view=report={host,shadow,job,blocks,exam,path,rows,categories,details:panel,buttons:new Map(),reviewButtons:new Map(),byNumber};
+ view.levelButtons=new Map();
+ view.insights=studyPaperReview.create({
+  view,header,add,button,active:()=>report===view&&solutionKey()===view.path,
+  session:()=>paperCache,title:paperTitle,digest:cacheDigest,
+  target:r=>studyTiming.limit(targets,view.categories.get(r.c)),
+  profile:()=>profilesLoaded?profiles.list.find(p=>p.id===profiles.active):null,
+  send:(profile,review,signal)=>batchRequest({action:'review',profile,review},signal)
+ });
  const toolbox=mountLiteToolbox(shadow);
  const cacheButton=button(toolbox.rail,'试卷缓存',()=>{
   const open=!panel.querySelector('.cacheList');close();if(!open)return;
@@ -2655,12 +2735,21 @@ function scan(){
  const reviewButton=button(toolbox.rail,'整体复盘',()=>{
   const open=!panel.querySelector('.review');job.open=false;view.box.hidden=true;view.display(open);view.updateBatch();
  },'reviewToggle');toolbox.icon(reviewButton,'M3 3v17h18M7 15v-4m5 4V5m5 10V8');reviewButton.setAttribute('aria-expanded','false');
+ view.openReview=()=>{job.open=false;view.box.hidden=true;view.display(true);view.updateBatch()};
+ view.markReview=cached=>{
+  reviewButton.toggleAttribute('data-cached',cached);
+  reviewButton.title=cached?'整体复盘 · 已缓存 AI 复盘':'整体复盘';
+  if(cached&&jumpToCache===view.path&&!paperCache?.first){
+   jumpToCache=null;view.openReview();
+  }
+ };
  view.display=open=>{
   view.closeModels();
   view.cachePanel?.dispose();view.cachePanel=null;
   panel.querySelector('.cacheList')?.remove();cacheButton.setAttribute('aria-expanded','false');
-  view.reviewButtons.clear();panel.querySelector('.review')?.remove();panel.scrollTop=0;panel.removeAttribute('style');
+  view.reviewButtons.clear();view.levelButtons.clear();panel.querySelector('.review')?.remove();panel.scrollTop=0;panel.removeAttribute('style');
   heading.textContent=open?'整体复盘':'批量分析';reviewButton.setAttribute('aria-expanded',String(open));
+  view.insights.setVisible(open);
   if(open)drawReview(add(panel,'div','','review'),view,view.rows,view.blocks,view.exam);
  };
  view.refreshReview=()=>{
@@ -2700,6 +2789,8 @@ function scan(){
   if(reveal)view.reveal(n);
   view.reviewButtons.get(view.selected)?.removeAttribute('aria-current');
   view.reviewButtons.get(n)?.setAttribute('aria-current','true');
+  view.levelButtons.get(view.selected)?.removeAttribute('aria-current');
+  view.levelButtons.get(n)?.setAttribute('aria-current','true');
   const previous=view.byNumber.get(view.selected);
   view.buttons.get(view.selected)?.removeAttribute('aria-current');view.selected=n;
   view.cachePanel?.select(n);
@@ -2795,6 +2886,7 @@ const observer=new MutationObserver(records=>{
  if(!report&&!isSolutionPage())return;
  if(report?.path!==solutionKey()||records.some(r=>{
   const el=r.target.nodeType===1?r.target:r.target.parentElement;
+  if(r.type==='attributes')return el?.matches('.ti-container,.input-radio,.input-checkbox,.your-answer');
   if(studyMutation(r,el))return false;
   // Folded discussions, video and explanations are read on demand. Their
   // contents don't affect the index. Still catch replaced sections and cards.
@@ -2810,7 +2902,7 @@ const observer=new MutationObserver(records=>{
   return [...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.matches('.ti-container,.chapter-container,.chapter-card,fenbi-study-lite')||n.querySelector('.ti-container,.chapter-container,.chapter-card')));
  }))schedule();
 });
-observer.observe(document.body,{childList:true,subtree:true,characterData:true});
+observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributeFilter:['class']});
 // Outside the closed shadow root, internal clicks are retargeted to the host.
 window.addEventListener('click',e=>{
  if(report&&!e.composedPath().includes(report.host))report.dismiss();
