@@ -46,11 +46,14 @@ function mockNative(){
   self.reviews = [];
   self.lookups = [];
   self.calls = 0;
+  self.cacheMessages = [];
   chrome.runtime.sendNativeMessage = async (_,m) => {
-    const hit = cache.get(m.url);
+    self.cacheMessages.push({action:m.action,url:m.url});
+    const answers = cache.get(m.url) || new Map();
     if(m.action==='cacheIndex'){
       self.lookups.push(m.url);
-      return {entries:hit?{[hit.number]:hit.digest}:{},review:reviews.get(m.url)};
+      const entries = Object.fromEntries(Array.from(answers,([number,item])=>[number,item.digest]));
+      return {entries,review:reviews.get(m.url)};
     }
     if(m.action==='cacheWriteReview'){
       if((reviews.get(m.url)?.version||'')!==m.ifVersion)throw Error('复盘版本冲突');
@@ -58,9 +61,10 @@ function mockNative(){
       reviews.set(m.url,{record:m.record,version});
       return {ok:true,version};
     }
-    if(m.action==='cacheRead')return {record:hit.record,version:'1'};
+    if(m.action==='cacheRead')return {record:answers.get(m.number).record,version:'1'};
     if(m.action==='cacheWrite'){
-      cache.set(m.url,m);
+      answers.set(m.number,m);
+      cache.set(m.url,answers);
       return {ok:true,version:'1'};
     }
     throw Error('Unexpected message: '+m.action);
@@ -73,7 +77,7 @@ function mockNative(){
         if(m.action==='status')return queueMicrotask(()=>respond({profile:m.profile,model:'mock',hasKey:true}));
         if(m.action==='review'){
           self.reviews.push(m.review);
-          const lesson = {idea:'先复习时间换算。',plan:[
+          const lesson = {idea:'先复习时间换算。复盘第'+self.reviews.length+'次',plan:[
             {topic:'时间单位',reason:'小时与分钟的换算有误。',practice:'把两小时换成分钟。',numbers:[1]},
             {topic:'无效引用',reason:'题号越界。',practice:'不应展示。',numbers:[99]}
           ]};
@@ -81,8 +85,18 @@ function mockNative(){
         }
         if(m.action!=='analyze')throw Error('Unexpected port: '+m.action);
         self.calls++;
+        if(self.comparisonCase){
+          self.sentAnswer = m.question.fenbiReference?.answer;
+          const {independentAnswer,comparison} = self.comparisonCase;
+          const choices = {};
+          for(const [key] of m.question.options){
+            choices[key] = {verdict:key===independentAnswer?'正确':'错误',why:'用于检查答案核对。'};
+          }
+          const lesson = {idea:'模拟解析。',independentAnswer,comparison,choices};
+          return queueMicrotask(()=>respond({model:'mock',lesson}));
+        }
         const lesson = {
-          idea:'比较时间单位的换算。',ideaFocus:'时间单位的换算',independentAnswer:'A',
+          idea:'比较时间单位的换算。分析第'+self.calls+'次',ideaFocus:'时间单位的换算',independentAnswer:'A',
           choices:{
             A:{verdict:'应选（错误）',why:'一小时等于六十分钟。',whyFocus:'六十分钟',errorQuotes:['十分钟']},
             B:{verdict:'不选（正确）',why:'一分钟为六十秒。',errorQuotes:['六十秒']},
@@ -90,7 +104,7 @@ function mockNative(){
             D:{verdict:'不选（正确）',why:'表述正确。'}
           }
         };
-        queueMicrotask(()=>respond({model:'mock',lesson}));
+        queueMicrotask(()=>respond({model:'mock',lesson,usage:{input:890,output:344,total:1234}}));
       }
     };
   };
@@ -114,8 +128,28 @@ function prepareCopy(dir){
     });`);
 }
 
+async function checkDetails(page,expand=false){
+  const toggle=page.locator('.analysisStats .statsToggle').first();
+  const details=page.locator('.analysisStats .statsText').first();
+  await toggle.waitFor();
+  await details.filter({hasText:'本题已缓存'}).waitFor({state:'attached'});
+  assert.equal(await toggle.innerText(),'展开详情');
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  assert.equal(await details.isVisible(),false);
+  assert.equal(await page.locator('.analysisBody').first().isVisible(),true);
+  assert.equal(await page.locator('.choiceReason').first().isVisible(),true);
+  if(expand){
+    await toggle.click();
+    assert.equal(await details.isVisible(),true);
+    assert.equal(await toggle.innerText(),'收起详情');
+    assert.match(await details.innerText(),/分析用时.*秒.*1,?234\s*Token/);
+  }
+}
+
 async function check(context){
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+  // A previously expanded preference must not leak into a new paper.
+  await worker.evaluate(()=>chrome.storage.local.set({analysisStatsFolded:false}));
   const page = context.pages()[0];
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -138,7 +172,7 @@ async function check(context){
   await action.waitFor();
   assert.equal(await worker.evaluate(()=>self.calls),0);
   await action.click();
-  await frame.getByText(/本题已缓存/).first().waitFor();
+  await checkDetails(frame,true);
   const ranges = () => frame.evaluate(()=>{
     document.dispatchEvent(new Event('testRanges'));
     return JSON.parse(document.body.dataset.ranges);
@@ -154,18 +188,158 @@ async function check(context){
   assert.deepEqual(await ranges(),[]);
   await frame.goto(solution);
   await frame.locator('.solveKey').first().waitFor();
+  await checkDetails(frame);
   assert.deepEqual(await ranges(),['十分钟']);
   assert.equal(await worker.evaluate(()=>self.calls),1);
 
   await page.goto(search);
   await page.locator('fenbi-study-action .go').click();
-  await page.getByText(/本题已缓存/).first().waitFor();
+  await checkDetails(page,true);
   await page.goto(regular);
   await page.locator('.solveKey').first().waitFor();
+  await checkDetails(page);
   assert.equal(await worker.evaluate(()=>self.calls),2);
   assert.deepEqual(await worker.evaluate(()=>self.lookups),[solution,solution,regular,regular]);
   await checkReview(page,worker);
+  await checkSwitch(page,worker);
+  await checkJudgements(page,worker);
   assert.deepEqual(errors,[]);
+}
+
+async function checkJudgements(page,worker){
+  const tick = '<svg class="true-false-icon" viewBox="0 0 15 12"><path d="M1 6 L6 11 L14 1"/></svg>';
+  const cross = '<svg class="true-false-icon" viewBox="0 0 12 12"><path d="M1 1 L11 11"/><path d="M11 1 L1 11"/></svg>';
+  const other = '<svg class="true-false-icon" viewBox="0 0 16 16"><path d="M1 1L5 0Z"/></svg>';
+  const same = {referenceAnswer:'B',status:'same'};
+  const unknown = {referenceAnswer:'',status:'unknown'};
+  const cases = [
+    // name, official markup, AI answer, model comparison, badge, reference sent to model
+    ['cross',cross,'B',same,'一致','B'],
+    ['search',cross,'B',unknown,'一致','B'],
+    ['tick',tick,'A',undefined,'一致','A'],
+    ['tick-wrong',tick,'B',same,'不一致','A'],
+    ['cross-wrong',cross,'A',unknown,'不一致','B'],
+    ['reason-conflict',cross,'B',{status:'different',difference:'依据有分歧'},'不一致','B'],
+    ['no-data','','B',unknown,'未核对',undefined],
+    ['unknown-icon',other,'A',unknown,'未核对',undefined],
+    ['no-ai',tick,'',unknown,'未核对','A'],
+    ['unknown-ai',cross,'不确定',unknown,'未核对','B'],
+    ['two-icons',tick+cross,'A',unknown,'未核对',undefined],
+    ['letter','B','错误',unknown,'一致','B'],
+    ['mark','√','对',undefined,'一致','A'],
+    ['check','✔️',true,unknown,'一致','A'],
+    ['times','✕',false,unknown,'一致','B'],
+    ['false','×','B（错误）',unknown,'一致','B'],
+    ['aria','<svg aria-label="正确"></svg>','正确',unknown,'一致','A'],
+    ['late','','B',unknown,'未核对',undefined],
+    ['ordinary-unknown','A','A',unknown,'未核对','A'],
+    ['ordinary-same','B','B',same,'一致','B'],
+    ['ordinary-diff','B','A',same,'不一致','B']
+  ];
+  function judgement(answer){
+    return `<section class="ti-container">
+      <div class="title-left"><span class="title-index">1.</span> 判断题</div>
+      <div class="question-choice-container"><app-format-html>一小时等于十分钟。（ ）</app-format-html>
+        <div class="choice-radio"><span class="input-radio true"></span><div class="input-text">正确</div></div>
+        <div class="choice-radio"><span class="input-radio false"></span><div class="input-text">错误</div></div>
+      </div>
+      <app-solution-overall>
+        <span class="correct-answer">${answer}</span>
+        <span class="your-answer wrong-answer">${cross}</span>
+        <span class="error-prone wrong-answer">${tick}</span>
+      </app-solution-overall>
+    </section>`;
+  }
+  const badge = page.locator('.summary .match');
+  const counts = () => worker.evaluate(()=>[self.calls,self.cacheMessages.filter(m=>m.action==='cacheWrite').length]);
+  for(const [name,markup,independentAnswer,comparison,expected,reference] of cases){
+    await worker.evaluate(v=>{self.comparisonCase=v},{independentAnswer,comparison});
+    const url = name==='search' ? spa+'/ti/view/questions/key/sample?questionId=202' : spa+'/ti/exam/solution/'+name;
+    pages.set(url,name.startsWith('ordinary-') ? card.replace('correct-answer">A','correct-answer">'+markup) : judgement(markup));
+    await page.goto(url);
+    await page.locator('fenbi-study-action .go').click();
+    await page.locator('.statsText').filter({hasText:'本题已缓存'}).waitFor({state:'attached'});
+    assert.equal(await badge.innerText(),expected,name);
+    assert.equal(await worker.evaluate(()=>self.sentAnswer),reference,name);
+    assert.equal(await page.locator('.difference').count(),Number(expected==='不一致'),name);
+    const before = await counts();
+    await page.reload();
+    await badge.waitFor();
+    assert.equal(await badge.innerText(),expected,name+' 缓存恢复');
+    if(name==='search')assert.match(await badge.getAttribute('title'),/仅核对选项/);
+    if(name==='late'){
+      await page.locator('.correct-answer').evaluate((el,svg)=>{el.innerHTML=svg},cross);
+      await page.locator('.match').filter({hasText:/^一致$/}).waitFor();
+      assert.equal(await page.locator('.choiceReason').count(),2);
+    }
+    assert.deepEqual(await counts(),before,name+' 不重复请求或写入');
+  }
+  await worker.evaluate(()=>{delete self.comparisonCase});
+  console.log('PASS 判断题勾叉、延迟加载、答案分歧、旧缓存和普通单选题，共 '+cases.length+' 组');
+}
+
+async function checkSwitch(page,worker){
+  const prefix = spa+'/ti/exam/solution/';
+  const first = prefix+'demo-paper-a?routecs=xingce&examcatid=1';
+  const second = prefix+'demo-paper-b?routecs=sydw&examcatid=2';
+  const third = prefix+'demo-paper-c';
+  const report = page.locator('.reviewToggle');
+  const summary = page.locator('.analysisBody').first();
+  const suggestion = page.locator('.weakIntro');
+  const start = await worker.evaluate(()=>[self.calls,self.reviews.length,self.cacheMessages.length]);
+  const messages = () => worker.evaluate(n=>self.cacheMessages.slice(n),start[2]);
+  // Reuse the same questions (including question numbers and answers). Only
+  // the paper URL distinguishes the three sets of cached results.
+  for(const url of [first,second,third])pages.set(url,pages.get(paper));
+  async function switchTo(mode,url){
+    const old = await page.locator('fenbi-study-lite').elementHandle();
+    await page.evaluate(({mode,url})=>{
+      if(mode==='back'||mode==='forward')history[mode]();
+      else history[mode]({},'',url+'#detail');
+    },{mode,url});
+    await page.waitForFunction(el=>!el.isConnected,old);
+    await report.waitFor();
+    await old.dispose();
+    assert.equal(await page.evaluate(()=>window.sameDocument),true);
+    assert.equal(page.url().split('#')[0],url);
+  }
+  async function checkPaper(seq,create){
+    if(create)await page.locator('.ti-container.wrong fenbi-study-action .go').click();
+    await checkDetails(page,create);
+    assert.match(await summary.innerText(),new RegExp('分析第'+(start[0]+seq)+'次'));
+    await report.click();
+    if(create){
+      await page.locator('.weakToggle').click();
+      await page.locator('.weakRun').click();
+    }
+    await page.getByText(/复盘已缓存/).first().waitFor();
+    assert.match(await suggestion.innerText(),new RegExp('复盘第'+(start[1]+seq)+'次'));
+    await report.click();
+    assert.equal(await page.locator('.cacheWarning').count(),0);
+  }
+  await page.goto(first);
+  await page.evaluate(()=>{window.sameDocument=true});
+  await checkPaper(1,true);
+  await switchTo('pushState',second);
+  await checkPaper(2,true);
+  await switchTo('back',first);
+  await checkPaper(1,false);
+  await switchTo('forward',second);
+  await checkPaper(2,false);
+  await switchTo('replaceState',third);
+  await checkPaper(3,true);
+  await switchTo('replaceState',first);
+  await checkPaper(1,false);
+  await page.goto(third);
+  await checkPaper(3,false);
+  assert.deepEqual(await worker.evaluate(()=>[self.calls,self.reviews.length]),[start[0]+3,start[1]+3]);
+  const log = await messages();
+  for(const action of ['cacheWrite','cacheWriteReview']){
+    assert.deepEqual(log.filter(m=>m.action===action).map(m=>m.url),[first,second,third]);
+  }
+  assert.deepEqual(log.filter(m=>m.action==='cacheIndex').map(m=>m.url),[first,second,first,second,third,first,third]);
+  assert.deepEqual(log.filter(m=>m.action==='cacheRead').map(m=>m.url),[first,second,first,third]);
+  console.log('PASS 3套相同题目独立保存分析与复盘、同页切换、前进后退、重新打开，复用缓存无额外调用');
 }
 
 async function checkReview(page,worker){
@@ -218,6 +392,16 @@ async function checkReview(page,worker){
   assert.equal(await worker.evaluate(()=>self.calls),calls+1);
   assert.equal(await page.locator('.ti-container.wrong .choiceReason').count(),4);
   assert.equal(await page.locator('.ti-container:not(.wrong) .choiceReason').count(),0);
+  await checkDetails(page,true);
+  await page.locator('.ti-container.correct fenbi-study-action .go').click();
+  await page.locator('.ti-container.correct .analysisStats .statsText').waitFor();
+  await page.locator('.ti-container.correct .statsToggle').first().click();
+  assert.equal(await page.locator('.analysisStats .statsText:visible').count(),0);
+  await page.locator('.ti-container.wrong .statsToggle').first().click();
+  assert.equal(await page.locator('.analysisStats .statsText:visible').count(),2);
+
+  const previous = await worker.evaluate(async()=>(await chrome.storage.local.get('analysisStatsFolded')).analysisStatsFolded);
+  assert.equal(previous,false);
 
   // A perfect score can still include a question that exceeded its time limit.
   await page.goto(perfect);
@@ -242,7 +426,7 @@ async function main(){
       args:['--disable-extensions-except='+tmp,'--load-extension='+tmp]
     });
     await check(context);
-    console.log('PASS 课前预习、搜题、选非题标注、收起还原、整卷复盘、缓存复用、难度筛选和错题批量分析');
+    console.log('PASS 课前预习、搜题、选非题标注、收起还原、详情默认收起和同页联动、整卷复盘、缓存复用、难度筛选和错题批量分析');
   }finally{
     try{await context?.close()}
     finally{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3})}
