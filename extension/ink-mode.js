@@ -40,6 +40,7 @@
  let pen = 'underline';         // underline | highlighter | draw | line | arrow | ellipse
  let color = 'yellow';          // yellow | blue | red
  let active = false;            // 是否处于「标记时刻」（按键按住中）
+ let locked = false;            // 锁定模式：按一次 ` 键或点锁定按钮进入，再按一次/Esc/点按钮退出
  let shiftHeld = false;         // Shift 临时橡皮
  let helpOpen = false;          // 小面板是否展开
  const heldTriggers = new Set();
@@ -124,7 +125,8 @@
  const broot = barHost.attachShadow({ mode: 'closed' });
  broot.innerHTML = `
  <style>
-  :host { all: initial; position: fixed; right: 76px; top: 10px; z-index: 2147483400; font: 12px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; color: #233b3a; user-select: none; }
+  :host { all: initial; position: fixed; right: 68px; bottom: 14px; top: auto; z-index: 2147483400; font: 12px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; color: #233b3a; user-select: none; }
+  #lockBtn.locked { background:#fff7db !important; border-color:#f0b429 !important; color:#9a6700 !important; }
   .pill { background: rgba(255,255,255,0.93); border: 1px solid #d2e5e1; border-radius: 999px; padding: 4px 11px; box-shadow: 0 2px 10px rgba(22,63,58,0.09); backdrop-filter: blur(8px); display: flex; align-items: center; gap: 8px; cursor: pointer; transition: all 0.18s ease; }
   :host(.active) .pill { background: rgba(255,252,240,0.97); border-color: #f2b84b; box-shadow: 0 0 0 3px rgba(255,214,64,0.22), 0 4px 16px rgba(230,168,0,0.18); transform: translateY(1px); }
   .swatch { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
@@ -135,7 +137,7 @@
   :host(.active) .idle { display: none; }
   .chip { padding: 2px 6px; border-radius: 6px; font-size: 11px; color: #57736e; }
   .chip.cur { background: #ffe9a8; color: #7a5200; font-weight: 700; }
-  .panel { display: none; margin-top: 6px; background: rgba(255,255,255,0.98); border: 1px solid #d2e5e1; border-radius: 12px; padding: 10px 12px; width: 286px; box-shadow: 0 6px 24px rgba(0,0,0,0.12); font-size: 12px; }
+  .panel { display: none; position: absolute; right: 0; bottom: calc(100% + 8px); margin-top: 0; background: rgba(255,255,255,0.98); border: 1px solid #d2e5e1; border-radius: 12px; padding: 10px 12px; width: 286px; box-shadow: 0 6px 24px rgba(0,0,0,0.12); font-size: 12px; }
   .panel.open { display: block; }
   .row { display: flex; align-items: center; gap: 5px; margin-top: 6px; flex-wrap: wrap; }
   .row:first-child { margin-top: 0; }
@@ -146,13 +148,16 @@
   .tip { font-size: 11px; color: #6b8581; line-height: 1.6; margin-top: 8px; border-top: 1px dashed #ddeae7; padding-top: 6px; }
   .danger { color: #b42318; border-color: #f5c2be; background: #fff6f5; }
  </style>
- <div class="pill" id="pill">
-  <div class="idle" style="display:flex;align-items:center;gap:7px">
-   <span class="swatch" id="swatchIdle" style="background:#e6a800"></span>
-   <span class="txt" id="idleTxt">下划线 · 黄</span>
-   <span class="hint" id="idleHint">按住 Alt 划线</span>
+ <div style="display:flex;align-items:center;gap:6px">
+  <button id="lockBtn" title="触控板推荐：点一下锁定划线模式（双手自由划，不用一直按键），再点或按 Esc 退出；键盘快捷键为 Esc 下方的反引号键" style="border:1px solid #cfe5df;background:rgba(255,255,255,0.95);border-radius:999px;padding:5px 11px;font-weight:600;color:#0d7568;box-shadow:0 2px 8px rgba(22,63,58,0.08);cursor:pointer">🔒 锁定划线</button>
+  <div class="pill" id="pill">
+   <div class="idle" style="display:flex;align-items:center;gap:7px">
+    <span class="swatch" id="swatchIdle" style="background:#e6a800"></span>
+    <span class="txt" id="idleTxt">下划线 · 黄</span>
+    <span class="hint" id="idleHint">按住 Alt/空格 划线</span>
+   </div>
+   <div class="live" id="liveBox"></div>
   </div>
-  <div class="live" id="liveBox"></div>
  </div>
  <div class="panel" id="panel">
   <div class="row"><span class="lbl">按住键</span><button data-tk="AltSpace" class="tkBtn">Alt 或 空格（推荐）</button><button data-tk="Alt" class="tkBtn">只 Alt</button><button data-tk="Space" class="tkBtn">只空格</button></div>
@@ -174,7 +179,10 @@
   const activePen = shiftHeld ? 'erase' : pen;
   const sw = broot.getElementById('swatchIdle');
   broot.getElementById('idleTxt').textContent = (activePen === 'erase' ? '橡皮' : PENS[activePen].name) + ' · ' + colorName(color);
-  broot.getElementById('idleHint').textContent = '按住 ' + triggerLabel() + ' 划线';
+  broot.getElementById('idleHint').textContent = locked ? '' : ('按住 ' + triggerLabel());
+  const lockBtn = broot.getElementById('lockBtn');
+  lockBtn.classList.toggle('locked', locked);
+  lockBtn.textContent = locked ? '✓ 退出划线（Esc）' : '🔒 锁定划线';
   sw.style.background = activePen === 'erase' ? '#e5e7eb' : COLOR_HEX[color];
 
   // Live pen strip
@@ -227,6 +235,12 @@
  }
 
  // UI 事件
+ broot.getElementById('lockBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  if (locked) exitInk();
+  else { locked = true; helpOpen = false; heldTriggers.clear(); setActive(true); }
+  syncUI();
+ });
  broot.getElementById('pill').addEventListener('click', e => {
   e.stopPropagation();
   helpOpen = !helpOpen;
@@ -263,6 +277,14 @@
  syncUI();
 
  // ================= 激活/退出状态机 =================
+ function exitInk() {
+  locked = false;
+  heldTriggers.clear();
+  manualEraser = false; shiftKeyTracked = false; shiftHeld = false;
+  setActive(false);
+  syncUI();
+ }
+
  function setActive(on) {
   if (active === on) return;
   active = on;
@@ -300,8 +322,18 @@
   const t = e.target;
   const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
 
+  // ` 反引号键（Esc 下面，~ 键）：按一下进入锁定划线模式，再按一下退出（触控板单手划神器）
+  if ((e.code === 'Backquote' || e.key === '`' || e.key === '~') && !typing && !e.metaKey && !e.ctrlKey) {
+   e.preventDefault(); e.stopPropagation();
+   if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+   if (e.repeat) return;
+   if (locked || active) exitInk();
+   else { locked = true; helpOpen = false; heldTriggers.clear(); setActive(true); updateEraserState(e); }
+   return;
+  }
+
   if (isTrigger(e)) {
-   if (typing && !isAltCode(e)) return; // 输入框内不劫持空格；Alt 依然可用
+   if (typing && !isAltCode(e)) return;
    heldTriggers.add(e.code || e.key);
    e.preventDefault(); e.stopPropagation();
    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
@@ -313,7 +345,7 @@
 
   if (!active) return;
 
-  // 已进入标记时刻：拦截全部按键默认行为与冒泡，防止触发浏览器/粉笔快捷键
+  // 已进入标记时刻（按住或锁定中）：拦截全部按键默认行为与冒泡
   e.preventDefault(); e.stopPropagation();
   if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
 
@@ -323,14 +355,15 @@
   if (e.repeat) { syncUI(); return; }
 
   const c = e.code;
-  if (c === 'Digit1' || c === 'Numpad1') pen = 'underline';
-  else if (c === 'Digit2' || c === 'Numpad2') pen = 'highlighter';
-  else if (c === 'Digit3' || c === 'Numpad3') pen = 'draw';
-  else if (c === 'Digit4' || c === 'Numpad4') pen = 'line';
-  else if (c === 'Digit5' || c === 'Numpad5') pen = 'arrow';
-  else if (c === 'Digit6' || c === 'Numpad6') pen = 'ellipse';
+  if (c === 'Digit1' || c === 'Numpad1') { pen = 'underline'; manualEraser = false; updateEraserState(e); }
+  else if (c === 'Digit2' || c === 'Numpad2') { pen = 'highlighter'; manualEraser = false; updateEraserState(e); }
+  else if (c === 'Digit3' || c === 'Numpad3') { pen = 'draw'; manualEraser = false; updateEraserState(e); }
+  else if (c === 'Digit4' || c === 'Numpad4') { pen = 'line'; manualEraser = false; updateEraserState(e); }
+  else if (c === 'Digit5' || c === 'Numpad5') { pen = 'arrow'; manualEraser = false; updateEraserState(e); }
+  else if (c === 'Digit6' || c === 'Numpad6') { pen = 'ellipse'; manualEraser = false; updateEraserState(e); }
   else if (c === 'Tab') {
    pen = PEN_ORDER[(PEN_ORDER.indexOf(pen) + 1) % PEN_ORDER.length];
+   manualEraser = false; updateEraserState(e);
   } else if (c === 'KeyQ') {
    color = color === 'yellow' ? 'blue' : color === 'blue' ? 'red' : 'yellow';
    const glowColor = color === 'yellow' ? '255,199,44' : color === 'blue' ? '59,130,246' : '239,68,68';
@@ -341,14 +374,29 @@
   } else if (c === 'KeyZ') {
    undoLast();
   } else if (c === 'Escape') {
-   heldTriggers.clear(); manualEraser = false; shiftKeyTracked = false; shiftHeld = false;
-   setActive(false);
+   exitInk();
+   return;
   }
   syncUI();
  }, true);
 
  window.addEventListener('keyup', e => {
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') shiftKeyTracked = false;
+  if (locked) {
+   // 锁定模式下松开修饰键不退出；只维护 Shift 临时橡皮状态并吞掉松键事件
+   if (isAltCode(e) || isSpaceCode(e)) {
+    e.preventDefault(); e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    heldTriggers.delete(e.code);
+    return;
+   }
+   if (active) {
+    e.preventDefault(); e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    updateEraserState(e); syncUI();
+   }
+   return;
+  }
   if (heldTriggers.has(e.code) || isTrigger(e)) {
    heldTriggers.delete(e.code);
    if (heldTriggers.size === 0) {
@@ -369,10 +417,10 @@
 
  // 失焦/切标签页兜底：强制退出标记状态，绝不卡死鼠标
  window.addEventListener('blur', () => {
-  heldTriggers.clear(); manualEraser = false; shiftKeyTracked = false; shiftHeld = false; setActive(false);
+  locked = false; heldTriggers.clear(); manualEraser = false; shiftKeyTracked = false; shiftHeld = false; setActive(false);
  });
  document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { heldTriggers.clear(); manualEraser = false; shiftKeyTracked = false; shiftHeld = false; setActive(false); }
+  if (document.hidden) { locked = false; heldTriggers.clear(); manualEraser = false; shiftKeyTracked = false; shiftHeld = false; setActive(false); }
  });
 
  // ================= 文字划线（下划线 / 荧光笔） =================
@@ -727,6 +775,8 @@
   } else if (last.kind === 'batch-text') {
    const set = new Set(last.ids);
    for (let i = textMarks.length - 1; i >= 0; i--) if (set.has(textMarks[i].id)) textMarks.splice(i, 1);
+  } else if (last.kind === 'remove') {
+   if (last.record) textMarks.push(last.record);
   } else if (last.kind === 'shape') {
    const idx = shapeMarks.findIndex(m => m.id === last.id);
    if (idx >= 0) shapeMarks.splice(idx, 1);
@@ -985,15 +1035,28 @@
    updateTextDrag(e.clientX, e.clientY, false);
    clearPreview();
    if (dragRange && dragRange.length) {
+    const type = pen === 'underline' ? 'underline' : 'highlighter';
+    const col = color;
+    // 触控板轻点开关：单击距离极小时，若点在同色已划线内则直接擦除该段，不重复叠加
+    const isTap = Math.hypot(e.clientX - downX, e.clientY - downY) < 6;
+    if (isTap) {
+     const probe = dragRange[0];
+     const hitIdx = textMarks.findIndex(m => m.type === type && m.color === col && m.ranges.some(or => rangeIntersect(or, probe)));
+     if (hitIdx >= 0) {
+      const rm = textMarks.splice(hitIdx, 1)[0];
+      undoStack.push({ kind: 'remove', record: rm });
+      repaintText();
+      dragRange = null;
+      return;
+     }
+    }
     // 过滤重叠旧笔迹：只去掉完全重叠？允许叠加同色无妨，但换色覆盖旧的更干净
     const cleanRanges = dragRange;
     // 若新线完全覆盖旧线同一范围，把旧的重叠部分简单删掉（同色重划不会留双份）
     for (let i = textMarks.length - 1; i >= 0; i--) {
      if (textMarks[i].ranges.some(or => cleanRanges.some(nr => sameRange(nr, or)))) textMarks.splice(i, 1);
     }
-    const type = pen === 'underline' ? 'underline' : 'highlighter';
-    const col = color;
-    // 每条连续片段单独作为可撤销的一步？打包为一条 mark 便于「划一笔撤销一笔」！
+    // 打包本次划的所有片段一起撤销
     // 存复合记录 { type:'group', items:[...] } 更直观——这里简化：每片段存一条，undo 时撤销本次保存的全部 id
     const savedIds = [];
     for (const r of cleanRanges) {
