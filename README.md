@@ -12,6 +12,10 @@
 </p>
 
 <p align="center">
+  基于 <a href="https://github.com/kk77631/fenbi-ai">kk77631/fenbi-ai</a>（粉笔精读 Lite）独立演进，整合 <a href="https://github.com/kk77631/fenbi-ai/pulls">PR #1–#4</a> 并面向 macOS Chrome 与本地模型网关重构
+</p>
+
+<p align="center">
   <a href="https://github.com/lei1024/fenbi-ink/stargazers"><img src="https://img.shields.io/github/stars/lei1024/fenbi-ink?style=flat-square&color=0d9488" alt="Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0d9488?style=flat-square" alt="License"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20Chrome-blue?style=flat-square&logo=googlechrome&logoColor=white" alt="macOS Chrome">
@@ -56,9 +60,9 @@
   <img src="docs/screenshots/ai-analysis.png" alt="AI 解析效果：选项着色、错词与重点标注" width="92%" />
 </p>
 
-### 🎨 场景导览
+### 📒 错题 / 收藏 / 笔记页：官方解析直接看 + AI 深度解读
 <p align="center">
-  <img src="docs/assets/features.png" alt="功能场景插画" width="100%" />
+  <img src="docs/screenshots/error-page.png" alt="错题页支持 AI 分析与粉笔原解析折叠块" width="92%" />
 </p>
 
 ---
@@ -128,9 +132,32 @@
 
 ---
 
+## 🙏 贡献者与致谢
+
+本项目基于 [kk77631/fenbi-ai](https://github.com/kk77631/fenbi-ai)（粉笔精读 Lite）开源项目独立维护与发展，感谢原作者与所有社区贡献者：
+
+<table>
+  <tr>
+    <td align="center" width="180">
+      <a href="https://github.com/kk77631"><img src="https://avatars.githubusercontent.com/u/55419013?s=100&v=4" width="72" style="border-radius:50%" alt="kk77631" /><br /><b>kk77631</b></a><br />
+      <sub>原作者 · 项目发起人</sub>
+    </td>
+    <td align="center" width="180">
+      <a href="https://github.com/XinDaQie"><img src="https://avatars.githubusercontent.com/u/53896426?s=100&v=4" width="72" style="border-radius:50%" alt="XinDaQie" /><br /><b>XinDaQie</b></a><br />
+      <sub>核心功能贡献者（PR #1–#4）</sub>
+    </td>
+    <td align="center" width="180">
+      <a href="https://github.com/lei1024"><img src="https://avatars.githubusercontent.com/u/45809200?s=100&v=4" width="72" style="border-radius:50%" alt="lei1024" /><br /><b>lei1024</b></a><br />
+      <sub>Mac Chrome 版维护与独立演进</sub>
+    </td>
+  </tr>
+</table>
+
+- 致谢社区 PR（作者 [XinDaQie](https://github.com/XinDaQie)）：粉笔课堂交卷后直接分析（#1）、搜题/课前预习解析与选项重点标注（#2）、整卷 AI 复盘与错题批量分析（#3）、同页切卷缓存与判断题勾叉核对（#4）。
+
 ## ⚖️ 开源协议与数据说明
 
-- 本仓库为独立维护项目，保留并遵循原项目及贡献者的 [MIT 许可证](LICENSE)。
+- 本仓库遵循 [MIT 许可证](LICENSE)，保留原作者及所有贡献者的版权与许可声明。
 - KaTeX 保留其原始许可（见 `extension/vendor/KaTeX-LICENSE.txt`）。
 - 题目、材料、图片与粉笔参考答案仅在手动点击分析时发送给你配置的模型接口；笔迹、笔记和缓存只保存在本机 Chrome 的 IndexedDB / 内存中，不上传任何第三方服务器。
 
